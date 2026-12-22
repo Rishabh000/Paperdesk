@@ -1,0 +1,59 @@
+# Local Postgres for the checkpointer and the paper account.
+#   docker compose up -d      start it
+#   docker compose down -v    stop it and delete the data
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: paperdesk
+      POSTGRES_PASSWORD: ${PAPERDESK_DB_PASSWORD:-paperdesk}
+      POSTGRES_DB: paperdesk
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates the separate database the Postgres tests run against.
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperdesk"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  notes:
+    profiles: [demo]
+    build: ./notes
+    environment:
+      DATABASE_URL: &database "postgresql://paperdesk:${PAPERDESK_DB_PASSWORD:-paperdesk}@postgres/paperdesk"
+      APP_URL: http://notes:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/a2a/notes/.well-known/agent-card.json')"]
+      interval: 4s
+      timeout: 3s
+      retries: 10
+
+  web:
+    profiles: [demo]
+    build: .
+    ports:
+      - "127.0.0.1:${PAPERDESK_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: *database
+      PAPERDESK_DEMO: "1"
+      PAPERDESK_HTTPS: "${PAPERDESK_HTTPS:-0}"
+      PAPERDESK_NOTES_URL: http://notes:8080/a2a/notes
+      LANGSMITH_TRACING: "false"
+    depends_on:
+      notes:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 4s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

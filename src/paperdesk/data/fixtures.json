@@ -1,0 +1,133 @@
+{
+  "_note": "SYNTHETIC DATA. Every company, ticker, price and filing excerpt in this file is invented for development and evaluation. None of it describes a real security.",
+  "as_of": "2026-11-27",
+  "companies": {
+    "NVLX": {
+      "name": "Novalux Semiconductors",
+      "sector": "Semiconductors",
+      "price": 142.35,
+      "prev_close": 139.80,
+      "day_low": 139.10,
+      "day_high": 143.02,
+      "volume": 18450000
+    },
+    "HRBR": {
+      "name": "Harbor Street Bancorp",
+      "sector": "Regional banks",
+      "price": 38.12,
+      "prev_close": 38.40,
+      "day_low": 37.85,
+      "day_high": 38.66,
+      "volume": 2310000
+    },
+    "QNTA": {
+      "name": "Quanta Cloud Systems",
+      "sector": "Enterprise software",
+      "price": 264.90,
+      "prev_close": 258.15,
+      "day_low": 257.40,
+      "day_high": 266.30,
+      "volume": 5120000
+    },
+    "GRNF": {
+      "name": "Greenfield Renewables",
+      "sector": "Utilities",
+      "price": 21.47,
+      "prev_close": 21.95,
+      "day_low": 21.30,
+      "day_high": 22.04,
+      "volume": 7880000
+    },
+    "MDWY": {
+      "name": "Midway Freight Lines",
+      "sector": "Transportation",
+      "price": 76.58,
+      "prev_close": 76.10,
+      "day_low": 75.62,
+      "day_high": 77.05,
+      "volume": 1640000
+    }
+  },
+  "filings": [
+    {
+      "id": "NVLX-10K-2026-risk-1",
+      "ticker": "NVLX",
+      "form": "10-K",
+      "filed": "2026-02-18",
+      "section": "Risk factors",
+      "text": "Two customers accounted for 41% of revenue in fiscal 2025. The loss of either customer, or a significant reduction in their orders, would materially reduce revenue. Export licensing requirements for advanced accelerators could restrict shipments to certain regions on short notice."
+    },
+    {
+      "id": "NVLX-10Q-2026Q3-mdna-1",
+      "ticker": "NVLX",
+      "form": "10-Q",
+      "filed": "2026-10-29",
+      "section": "Management discussion",
+      "text": "Third-quarter revenue rose 22% year over year to $3.1 billion, driven by data-center accelerator demand. Gross margin was 58.4%, down from 60.1%, reflecting higher packaging costs. Inventory increased to 112 days as the company built supply ahead of a product transition."
+    },
+    {
+      "id": "HRBR-10K-2026-risk-1",
+      "ticker": "HRBR",
+      "form": "10-K",
+      "filed": "2026-02-27",
+      "section": "Risk factors",
+      "text": "Commercial real estate loans represent 34% of the loan portfolio, with office properties at 9%. A prolonged decline in office valuations could increase credit losses. Uninsured deposits were 28% of total deposits at year end."
+    },
+    {
+      "id": "HRBR-10Q-2026Q3-mdna-1",
+      "ticker": "HRBR",
+      "form": "10-Q",
+      "filed": "2026-11-05",
+      "section": "Management discussion",
+      "text": "Net interest margin was 3.12% in the third quarter, compared with 3.25% a year earlier, as deposit costs rose faster than loan yields. Non-performing loans were 0.74% of total loans. The common equity tier 1 ratio was 11.6%."
+    },
+    {
+      "id": "QNTA-10K-2026-risk-1",
+      "ticker": "QNTA",
+      "form": "10-K",
+      "filed": "2026-03-05",
+      "section": "Risk factors",
+      "text": "The company relies on two third-party cloud infrastructure providers to host its platform. A disruption at either provider, or a material price increase, could harm service availability and margins. Customers may reduce seat counts as they adopt automation."
+    },
+    {
+      "id": "QNTA-10Q-2026Q3-mdna-1",
+      "ticker": "QNTA",
+      "form": "10-Q",
+      "filed": "2026-11-12",
+      "section": "Management discussion",
+      "text": "Subscription revenue grew 31% year over year to $612 million. Net revenue retention was 118%. Operating margin improved to 14.2% from 9.8% as sales and marketing spend declined as a share of revenue. Remaining performance obligations were $2.4 billion."
+    },
+    {
+      "id": "GRNF-10K-2026-risk-1",
+      "ticker": "GRNF",
+      "form": "10-K",
+      "filed": "2026-02-20",
+      "section": "Risk factors",
+      "text": "Total debt was $4.8 billion at year end, of which $1.1 billion matures within 24 months. Higher interest rates increase refinancing costs. Changes to federal tax credits for wind and solar projects could reduce the returns on projects under development."
+    },
+    {
+      "id": "GRNF-10Q-2026Q3-mdna-1",
+      "ticker": "GRNF",
+      "form": "10-Q",
+      "filed": "2026-11-03",
+      "section": "Management discussion",
+      "text": "Generation volume fell 6% year over year because of below-average wind resource in the central region. The company reduced its quarterly dividend by 20% to preserve cash for refinancing. Two solar projects totaling 310 megawatts reached commercial operation."
+    },
+    {
+      "id": "MDWY-10K-2026-risk-1",
+      "ticker": "MDWY",
+      "form": "10-K",
+      "filed": "2026-02-25",
+      "section": "Risk factors",
+      "text": "Fuel is the second largest operating expense. Fuel surcharges recover a portion of price increases with a lag. Approximately 62% of drivers are covered by a collective bargaining agreement that expires in March 2027."
+    },
+    {
+      "id": "MDWY-10Q-2026Q3-mdna-1",
+      "ticker": "MDWY",
+      "form": "10-Q",
+      "filed": "2026-10-30",
+      "section": "Management discussion",
+      "text": "Revenue per hundredweight increased 4.1% while shipments per day declined 2.3%. The operating ratio improved to 88.9% from 90.4%. Capital expenditure guidance for the year was lowered to $410 million."
+    }
+  ]
+}

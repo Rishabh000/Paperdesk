@@ -1,0 +1,74 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.000
+Paperdesk lets you research fictional companies and practice trades.
+
+00:00:05.000 --> 00:00:10.000
+This browser starts with one hundred thousand dollars in simulated cash.
+
+00:00:10.000 --> 00:00:15.000
+Ask for a quote. The graph calls a tool over MCP.
+
+00:00:15.000 --> 00:00:20.000
+Expand the result to see exactly where the price came from.
+
+00:00:20.000 --> 00:00:25.000
+Now ask about risks. Two customers account for forty one percent
+
+00:00:25.000 --> 00:00:30.000
+of revenue. The filing identifier points back to the supporting excerpt.
+
+00:00:30.000 --> 00:00:35.000
+With one click, Paperdesk sends the completed answer
+
+00:00:35.000 --> 00:00:40.000
+to a Google ADK agent over the Agent2Agent protocol.
+
+00:00:40.000 --> 00:00:45.000
+Open a fresh chat. The note is still here. Postgres stores it
+
+00:00:45.000 --> 00:00:50.000
+under this browser profile, and filing it twice creates just one copy.
+
+00:00:50.000 --> 00:00:55.000
+Suppose you want to avoid trading QNTA. Save a ticker restriction.
+
+00:00:55.000 --> 00:01:00.000
+You can inspect or remove the rule in the memory panel.
+
+00:01:00.000 --> 00:01:05.000
+Try buying the blocked ticker in another chat.
+
+00:01:05.000 --> 00:01:10.000
+The graph stops the order before it reaches the broker. Cash stays unchanged.
+
+00:01:10.000 --> 00:01:15.000
+Now request two shares of a different company.
+
+00:01:15.000 --> 00:01:20.000
+A LangGraph interrupt pauses the trade until you make a decision.
+
+00:01:20.000 --> 00:01:25.000
+Reload the page. Postgres restores the pending approval.
+
+00:01:25.000 --> 00:01:30.000
+Reject the trade, and the broker never receives a buy order.
+
+00:01:30.000 --> 00:01:35.000
+Request the same trade again. This time, approve it.
+
+00:01:35.000 --> 00:01:40.000
+Check the fill price, the two share position, and the new cash balance.
+
+00:01:40.000 --> 00:01:45.000
+The offline suite passed seventy five conversations. It replays frozen responses
+
+00:01:45.000 --> 00:01:50.000
+across five fictional companies, so changing market prices cannot affect the result.
+
+00:01:50.000 --> 00:01:55.000
+Open a scenario to see its turns and checks. This tests the
+
+00:01:55.000 --> 00:02:00.000
+workflow with a deterministic model. Live model quality and judge agreement remain unmeasured.
+

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Offline results · Paperdesk</title>
+<link rel="icon" href="/assets/plane.svg">
+<style>
+@font-face{font-family:DM;src:url(/assets/dm-sans.woff2) format("woff2");font-weight:100 1000;font-display:swap}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f2f4ff;--green:#ada7ff;--rule:#2a2e3d;--paper:#0c0e15;--dim:#a5adc3}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 DM,system-ui,sans-serif}
+main,nav,footer{width:min(1050px,92%);margin:auto}
+nav,footer,.line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+nav,footer{padding:20px 0;border-bottom:1px solid var(--rule)}
+nav strong{display:flex;align-items:center;gap:10px;font-size:22px;letter-spacing:-.7px}nav strong img{width:32px}
+a{color:var(--green);text-underline-offset:4px}
+nav a{display:inline-block;font-size:14px;margin-left:20px;font-weight:500;text-decoration:none}nav a:last-child{background:#665fec;color:white;border-radius:10px;padding:9px 16px}nav a:hover,button:hover{filter:brightness(1.2)}
+section{margin:40px 0}
+h1,h2,p{margin:0}
+h1{font:600 clamp(36px,4.1vw,56px)/1.08 DM,sans-serif;letter-spacing:-.05em;margin:12px 0 16px}
+h2{font:600 27px/1.2 DM,sans-serif;letter-spacing:-1px}
+p{color:var(--dim);max-width:70ch}
+small,.eyebrow{font:600 12px/1.6 ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase;color:var(--green)}
+.hero{display:grid;grid-template-columns:1.8fr 1fr;gap:5%;align-items:center}
+.score{background:radial-gradient(ellipse at top right,#49448b,#222347 65%);border:1px solid #575893;color:white;padding:26px 30px;border-radius:16px}
+.score small{color:#c7c7ff}
+.score b{font-size:clamp(44px,5vw,62px);line-height:1.4;letter-spacing:-2px;display:block}
+.score span{color:#c6c8e9;font-size:14px}
+.bar{display:flex;margin:16px 0 10px;gap:4px}
+.bar i{background:#62e4bf;flex:1;height:9px;border-radius:1px}
+.bar .miss{background:#f3be88}
+#rows{margin-top:16px;border-top:1px solid var(--rule)}
+details{border-bottom:1px solid var(--rule)}
+summary{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:20px;cursor:pointer;padding:14px 6px;font-weight:550}
+summary::-webkit-details-marker{display:none}
+summary:before{content:'+';color:var(--green);font-size:21px}
+details[open]>summary:before{content:'−'}
+summary:hover{background:#191c29}
+summary span:last-child{color:var(--green);font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:6px}
+.dots i{height:10px;width:18px;background:#56dbb2;border-radius:2px}
+.dots .miss{background:#a24e15}
+.example{background:#171a26;padding:22px;border:1px solid var(--rule);border-radius:12px;margin-bottom:16px}
+.example p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 14px}
+.checks{font-size:14px;color:var(--green);background:#23263a;padding:8px 12px;overflow-wrap:anywhere}
+.example strong{display:block;margin-top:18px}
+button{font:inherit;font-size:14px;padding:7px 12px;margin:3px;cursor:pointer;border-radius:6px;border:1px solid var(--rule);background:#171a26;color:var(--ink)}
+button[aria-pressed=true]{color:white;background:var(--green)}
+.method{border-top:1px solid var(--rule);padding-top:24px}
+.method p{margin:14px 0}
+video{display:block;width:100%;max-width:960px;margin:20px auto;background:#161a25;border-radius:12px}
+footer{font-size:14px;border-top:1px solid var(--rule);color:var(--dim)}
+@media(max-width:700px){.hero{display:block}.score{margin-top:22px;padding:18px 22px}.dots{display:none}summary{grid-template-columns:auto 1fr auto;gap:10px}section{margin:26px 0}.example{padding:12px}nav a{margin:0 0 0 9px;font-size:12px}nav a:last-child{padding:8px 10px}nav strong{font-size:18px;gap:6px}nav strong img{width:24px}}
+</style>
+<nav><strong><img alt="" src="/assets/plane.svg">Paperdesk</strong><div><a href="#demo">Watch demo</a><a href="/">Open chat ↗</a></div></nav>
+<main>
+<section class="hero">
+<div><div class="eyebrow">Evaluation report · Offline replay</div>
+<h1>Can the agent follow<br><span style="color:#aaa2ff">the trading rules?</span></h1>
+<p>We replayed multi-turn conversations with a deterministic model and frozen tool responses. These checks measure workflow behavior. Live model success and human–judge agreement remain unmeasured.</p></div>
+<div class="score"><small>Scenarios passed</small><b id="total"></b><div class="bar" aria-hidden="true"></div><span id="stats"></span></div>
+</section>
+<section id="scenarios">
+<div class="line"><h2>Explore the scenarios</h2><p>Open a row to replay the conversation.</p></div>
+<div id="rows"></div>
+</section>
+<section class="method"><h2>How scoring works</h2>
+<p>Each row repeats one conversation pattern across five synthetic tickers. Each mark represents one ticker. A scenario passes only if every turn passes. The suite checks tool calls, expected facts, filing citations, approval decisions and simulated outcomes where applicable.</p>
+<p>The test model receives conversation messages and recorded tool results. It deliberately requests blocked trades to exercise the code gate. The live demo uses a separate rules-based model. Neither result predicts how a provider model will perform.</p>
+<p>Continuous integration checks each case against the saved baseline. Changing a recording or scenario requires a new baseline review. To reproduce this report, run <code>python -m evals.run</code> from the repository root.</p>
+<small>Suite __SUITE__</small></section>
+<section id="demo"><h2>Two minutes with Paperdesk</h2>
+<video controls playsinline preload="none" poster="/demo.jpg" width="1280" style="aspect-ratio:16/9" src="/demo.mp4"><track kind="captions" label="English" srclang="en" src="/demo.vtt"></video>
+<a href="/demo.mp4" download>Download walkthrough (MP4)</a></section>
+</main>
+<footer>All data is synthetic. All trades are simulated. Not investment advice.<a href="/">Try Paperdesk →</a></footer>
+<script>
+const flows=__DATA__;
+const all=flows.flatMap(f=>Object.values(f.cases));
+function add(parent,tag,text=''){
+ const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+}
+const count=cases=>cases.filter(c=>c.passed).length+' / '+cases.length;
+document.querySelector('#total').textContent=count(all);
+document.querySelector('#stats').textContent=flows.length+' flows · '+all.reduce((n,c)=>n+c.turns.length,0)+' user turns';
+for(const flow of flows){
+ const cases=Object.values(flow.cases);
+ if(cases.some(c=>!c.passed))add(document.querySelector('.bar'),'i').className='miss';
+ else add(document.querySelector('.bar'),'i');
+ const row=add(document.querySelector('#rows'),'details');
+ const heading=add(row,'summary');
+ add(heading,'span',flow.name);
+ const dots=add(heading,'div');dots.className='dots';dots.setAttribute('aria-hidden','true');
+ for(const c of cases)add(dots,'i').className=c.passed?'':'miss';
+ add(heading,'span',count(cases));
+ const panel=add(row,'div');panel.className='example';
+ const tabs=add(panel,'div'),content=add(panel,'div');
+ function select(symbol){
+  for(const tab of tabs.children)tab.setAttribute('aria-pressed',tab.textContent===symbol);
+  const c=flow.cases[symbol];content.replaceChildren();
+  add(content,'small',symbol+' · '+(c.passed?'Passed':'Failed'));
+  for(const turn of c.turns){
+   add(content,'strong',(turn.new_chat?'New chat · ':'')+turn.user);
+   if(turn.decision)add(content,'small','User decision · '+turn.decision);
+   add(content,'p',turn.assistant);
+   const checks=['Expected text · '+turn.expected.join(' / '), 'Tool execution · '+(turn.tools.join(', ')||'none')];
+   if(turn.outcome)checks.push('Outcome · '+turn.outcome.replaceAll('_',' '));
+   add(content,'div',checks.join('  •  ')).className='checks';
+  }
+ }
+ for(const symbol of Object.keys(flow.cases))add(tabs,'button',symbol).onclick=()=>select(symbol);
+ select(Object.keys(flow.cases)[0]);
+}
+</script></html>

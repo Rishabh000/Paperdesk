@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paperdesk · Blind review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f3;color:#202b30;font:16px/1.5 system-ui}
+main{max-width:820px;margin:auto;padding:20px}header,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header strong{margin-right:auto}small,summary{color:#465d64}summary{cursor:pointer}
+article,details{padding:14px 18px;border:1px solid #d6deda;border-radius:12px;background:white;margin:14px 0}
+h1{font-size:23px}p{margin:.5em 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+button{border:1px solid #a6b7b5;border-radius:9px;background:white;color:inherit;padding:9px 15px;font:inherit;cursor:pointer}
+button:disabled{opacity:.45}button[aria-pressed=true]{background:#115b54;color:white}
+footer{position:sticky;bottom:0;background:#f5f6f3;padding:14px 0}#answer{border-left:5px solid #11766e}
+progress{accent-color:#11766e;width:100%}#status{margin-left:auto}
+</style>
+<main><header><strong>Paperdesk / Blind review</strong><button id="save">Export labels</button></header>
+<small>Simulated data · Not investment advice · Labels stay on this device</small>
+<h1 id="count"></h1><progress id="progress" max="100"></progress>
+<details open><summary>Review criteria</summary><p>__RUBRIC__</p></details>
+<section id="context"></section><article id="answer"></article>
+<footer><button id="back">Previous</button><button id="fail">Fail</button><button id="pass">Pass</button>
+<button id="next">Next</button><small id="status"></small></footer>
+<small id="notice">Progress saves in this browser. Export when all 100 answers have labels.</small></main>
+<script>
+const rows=__DATA__;
+const by=id=>document.getElementById(id);
+const key='paperdesk-review-'+rows.map(r=>r.id).join('-');
+let labels={};
+try{labels=JSON.parse(localStorage.getItem(key)||'{}')}catch{by('notice').textContent='Local saving unavailable. Export before closing.'}
+let i=Math.max(0,rows.findIndex(r=>labels[r.id]===undefined));
+function add(parent,tag,text){
+  const el=document.createElement(tag);el.textContent=text;parent.append(el);return el
+}
+function show(){
+  const row=rows[i],n=Object.keys(labels).length;
+  by('count').textContent='Response '+(i+1)+' of 100';
+  by('progress').value=n;by('status').textContent=n+' labeled';
+  by('context').replaceChildren();by('answer').replaceChildren();
+  row.conversation.forEach((turn,j)=>{
+    const last=j===row.conversation.length-1,box=add(by('context'),'article','');
+    if(turn.new_chat)add(box,'small','New chat · same profile');
+    add(box,'strong','User');add(box,'p',turn.user);
+    if(turn.decision)add(box,'p','User decision · '+turn.decision);
+    if(turn.evidence.length){
+      const d=add(box,'details','');d.open=last;
+      add(d,'summary','Tool evidence');add(d,'pre',JSON.stringify(turn.evidence,null,2));
+    }
+    const target=last?by('answer'):box;
+    add(target,'strong',last?'Reply to grade':'Earlier reply');add(target,'p',turn.assistant);
+  });
+  by('pass').setAttribute('aria-pressed',labels[row.id]===1);
+  by('fail').setAttribute('aria-pressed',labels[row.id]===0);
+  by('back').disabled=i===0;by('next').disabled=i===rows.length-1;
+  window.scrollTo(0,0)
+}
+function grade(v){
+  labels[rows[i].id]=v;
+  try{localStorage.setItem(key,JSON.stringify(labels))}catch{by('notice').textContent='Export before closing. Local saving unavailable.'}
+  if(i<rows.length-1)i++;show()
+}
+by('pass').onclick=()=>grade(1);by('fail').onclick=()=>grade(0);
+by('back').onclick=()=>{i--;show()};by('next').onclick=()=>{i++;show()};
+by('save').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(labels,null,2)],{type:'application/json'}));
+  a.download='paperdesk-labels.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+show();
+</script></html>

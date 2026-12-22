@@ -1,0 +1,4 @@
+google-adk==2.0.0
+a2a-sdk[http-server]==0.3.26
+psycopg[binary]>=3.2,<4
+uvicorn>=0.35,<1
