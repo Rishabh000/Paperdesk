@@ -10,22 +10,29 @@ h1{font-size:23px}p{margin:.5em 0}pre{white-space:pre-wrap;overflow-wrap:anywher
 button{border:1px solid #a6b7b5;border-radius:9px;background:white;color:inherit;padding:9px 15px;font:inherit;cursor:pointer}
 button:disabled{opacity:.45}button[aria-pressed=true]{background:#115b54;color:white}
 footer{position:sticky;bottom:0;background:#f5f6f3;padding:14px 0}#answer{border-left:5px solid #11766e}
+#answer p{white-space:pre-wrap}#answer strong{color:#115b54}
+#save{background:#115b54;color:white}#fail[aria-pressed=true]{background:#923427}
+#count{font-variant-numeric:tabular-nums}#notice{display:block;padding:8px 0 28px}
 progress{accent-color:#11766e;width:100%}#status{margin-left:auto}
 </style>
-<main><header><strong>Paperdesk / Blind review</strong><button id="save">Export labels</button></header>
+<main><header><strong>Paperdesk / Blind review</strong><input type="file" id="file" hidden accept=".json"><button id="load">Resume from file</button><button id="save">Export labels</button></header>
 <small>Simulated data · Not investment advice · Labels stay on this device</small>
 <h1 id="count"></h1><progress id="progress" max="100"></progress>
 <details open><summary>Review criteria</summary><p>__RUBRIC__</p></details>
 <section id="context"></section><article id="answer"></article>
 <footer><button id="back">Previous</button><button id="fail">Fail</button><button id="pass">Pass</button>
 <button id="next">Next</button><small id="status"></small></footer>
-<small id="notice">Progress saves in this browser. Export when all 100 answers have labels.</small></main>
+<small id="notice">Use P to pass or F to fail. Arrow keys navigate. Export to back up progress or submit all 100 labels.</small></main>
 <script>
 const rows=__DATA__;
 const by=id=>document.getElementById(id);
 const key='paperdesk-review-'+rows.map(r=>r.id).join('-');
+function valid(data){
+  return data && typeof data==="object" && !Array.isArray(data) &&
+    Object.entries(data).every(([id,v])=>rows.some(r=>r.id===id) && (v===0||v===1))
+}
 let labels={};
-try{labels=JSON.parse(localStorage.getItem(key)||'{}')}catch{by('notice').textContent='Local saving unavailable. Export before closing.'}
+try{const saved=JSON.parse(localStorage.getItem(key)||'{}');if(valid(saved))labels=saved}catch{by('notice').textContent='Local saving unavailable. Export before closing.'}
 let i=Math.max(0,rows.findIndex(r=>labels[r.id]===undefined));
 function add(parent,tag,text){
   const el=document.createElement(tag);el.textContent=text;parent.append(el);return el
@@ -34,6 +41,8 @@ function show(){
   const row=rows[i],n=Object.keys(labels).length;
   by('count').textContent='Response '+(i+1)+' of 100';
   by('progress').value=n;by('status').textContent=n+' labeled';
+  by('save').textContent=n===rows.length?'Export all 100 labels':'Export progress';
+  by('save').disabled=n===0;
   by('context').replaceChildren();by('answer').replaceChildren();
   row.conversation.forEach((turn,j)=>{
     const last=j===row.conversation.length-1,box=add(by('context'),'article','');
@@ -55,13 +64,36 @@ function show(){
 function grade(v){
   labels[rows[i].id]=v;
   try{localStorage.setItem(key,JSON.stringify(labels))}catch{by('notice').textContent='Export before closing. Local saving unavailable.'}
-  if(i<rows.length-1)i++;show()
+  const next=rows.findIndex((r,j)=>j>i && labels[r.id]===undefined);
+  const remaining=rows.findIndex(r=>labels[r.id]===undefined);
+  if(next>=0)i=next;else if(remaining>=0)i=remaining;
+  show()
 }
 by('pass').onclick=()=>grade(1);by('fail').onclick=()=>grade(0);
 by('back').onclick=()=>{i--;show()};by('next').onclick=()=>{i++;show()};
+by('load').onclick=()=>by('file').click();
+by('file').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const data=JSON.parse(await file.text());
+    if(!valid(data))throw Error();
+    const conflict=Object.keys(data).some(k=>k in labels && data[k]!==labels[k]);
+    if(conflict&&!confirm('Replace conflicting labels with the file’s labels?'))return;
+    Object.assign(labels,data);
+    i=Math.max(0,rows.findIndex(r=>labels[r.id]===undefined));
+    show();
+    try{localStorage.setItem(key,JSON.stringify(labels))}catch{by('notice').textContent='Export before closing.'}
+  }catch{alert('Use a label file from this review set.')}
+  finally{e.target.value=''}
+};
+document.addEventListener('keydown',e=>{
+  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+  const id={p:'pass',f:'fail',arrowleft:'back',arrowright:'next'}[e.key.toLowerCase()];
+  if(id){e.preventDefault();by(id).click()}
+});
 by('save').onclick=()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(labels,null,2)],{type:'application/json'}));
-  a.download='paperdesk-labels.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  a.download=Object.keys(labels).length===rows.length?'paperdesk-labels.json':'paperdesk-progress.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 };
 show();
 </script></html>

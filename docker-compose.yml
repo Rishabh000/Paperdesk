@@ -3,7 +3,7 @@
 #   docker compose down -v    stop it and delete the data
 services:
   postgres:
-    image: postgres:17
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: paperdesk
       POSTGRES_PASSWORD: ${PAPERDESK_DB_PASSWORD:-paperdesk}
@@ -43,6 +43,7 @@ services:
     environment:
       DATABASE_URL: *database
       PAPERDESK_DEMO: "1"
+      PAPERDESK_SEMANTIC_MEMORY: "1"
       PAPERDESK_HTTPS: "${PAPERDESK_HTTPS:-0}"
       PAPERDESK_NOTES_URL: http://notes:8080/a2a/notes
       LANGSMITH_TRACING: "false"

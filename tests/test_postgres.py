@@ -99,3 +99,26 @@ asyncio.run(main())
         events = [event async for event in stream.resume(graph, thread)]
         assert [event["type"] for event in events] == ["token", "done"]
         assert model.calls[0][-1].type == "tool"
+
+
+async def test_pending_trade_and_context_survive_restart():
+    from paperdesk.agent.demo import DemoModel
+    from paperdesk.agent.stream import thread_config
+    from tests.test_memory import chat
+
+    thread = new_thread_id()
+    async with open_agent(DemoModel(), database_url=URL) as graph, client_for(graph) as client:
+        for prompt in ["Quote NVLX", "Quote HRBR", "What was its range?", "How much did it move?", "Buy it"]:
+            await chat(client, thread, prompt)
+        cookies = client.cookies
+
+    async with open_agent(DemoModel(), database_url=URL) as graph, client_for(graph) as client:
+        client.cookies.update(cookies)
+        saved = (await graph.aget_state(thread_config(thread))).values
+        assert saved["pending_trade"] == {"side": "buy", "ticker": "HRBR"}
+        assert saved["missing_arguments"] == ["quantity"]
+        assert saved["active_ticker"] == "HRBR" and saved["previous_tickers"] == ["NVLX", "HRBR"]
+        assert saved["last_intent"] == "trade" and "NVLX" in saved["conversation_summary"]
+        events = await chat(client, thread, "2 shares please")
+        assert events[1]["type"] == "approval_required"
+        assert events[1]["trades"][0]["args"] == {"side": "buy", "quantity": 2, "ticker": "HRBR"}

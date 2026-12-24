@@ -1,0 +1,29 @@
+{
+  "threshold": 50,
+  "tuning_correct": 56,
+  "tuning_n": 60,
+  "holdout_correct": 38,
+  "holdout_n": 40,
+  "holdout_agreement": 0.95,
+  "holdout_false_pass": 2,
+  "holdout_false_fail": 0,
+  "judge": "google_genai:gemini-3.5-flash-lite",
+  "generator": "google_genai:gemini-3.6-flash",
+  "prompt": "7ef81510b021eb4030152e9497fcd1bc90fe61af5960acc92313ff2aed201e11",
+  "dataset": "fe1ec293e012b8cfd2533cb2ca2dfedccae326a1cddff7afd421e18c6097dafa",
+  "tuning_agreement": 0.9333333333333333,
+  "held_out_by_source": {
+    "demo": {
+      "correct": 26,
+      "n": 28
+    },
+    "gemini": {
+      "correct": 2,
+      "n": 2
+    },
+    "constructed": {
+      "correct": 10,
+      "n": 10
+    }
+  }
+}

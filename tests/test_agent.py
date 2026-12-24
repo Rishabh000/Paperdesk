@@ -80,7 +80,10 @@ async def test_model_calls_a_tool_then_answers_from_its_result():
     assert ai_answer.content == "NVLX is at 142.35."
 
     # The system prompt is sent on every model call but never stored in state.
-    assert all(call[0].content == SYSTEM_PROMPT for call in model.calls)
+    for call in model.calls:
+        assert call[0].content.startswith(SYSTEM_PROMPT)
+        context = json.loads(call[0].text.rsplit("\n", 1)[-1])["conversation"]
+        assert context["active_ticker"] == "NVLX" and context["last_intent"] == "quote"
     assert not any(m.type == "system" for m in result["messages"])
     # The second model call saw the tool result.
     assert isinstance(model.calls[1][-1], ToolMessage)
@@ -222,6 +225,11 @@ async def test_trades_in_one_session_share_one_account():
 def test_only_failures_that_might_pass_are_retried():
     class RateLimited(Exception):
         status_code = 429
+
+    class GoogleServiceUnavailable(Exception):
+        code = 503
+
+    assert is_transient(GoogleServiceUnavailable())
 
     class BadRequest(Exception):
         status_code = 400

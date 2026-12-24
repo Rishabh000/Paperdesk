@@ -24,7 +24,7 @@ from paperdesk.tools.ledger import ledger_from_env, PostgresLedger
 
 mcp = FastMCP(
     "paperdesk-tools",
-    instructions="Synthetic market data, filing excerpts and a simulated brokerage account.",
+    instructions="Market snapshots and a simulated brokerage account.",
 )
 # The account lives in Postgres when DATABASE_URL is set, otherwise in memory.
 broker = PaperBroker(ledger_from_env())
@@ -46,7 +46,8 @@ def search_filings(query: str, ticker: str | None = None, limit: int = 3) -> dic
 
     Args:
         query: Keywords describing what to look for, e.g. "customer concentration".
-        ticker: Optional. Restrict the search to one company.
+        ticker: Supply one company ticker. Required for SEC EDGAR.
+            The latest 10-K is searched by default. Include 10-Q in the query for quarterly results.
         limit: Maximum number of excerpts to return (1 to 5).
 
     Each result has an id, form type, filing date, section and the excerpt text.
@@ -57,7 +58,7 @@ def search_filings(query: str, ticker: str | None = None, limit: int = 3) -> dic
 
 @mcp.tool
 def place_paper_trade(ticker: str, side: str, quantity: int, order_id: str | None = None,
-                      account_id: str | None = None) -> dict[str, Any]:
+                      account_id: str | None = None, policy: dict | None = None) -> dict[str, Any]:
     """Place a SIMULATED market order in the paper-trading account.
 
     Args:
@@ -72,10 +73,25 @@ def place_paper_trade(ticker: str, side: str, quantity: int, order_id: str | Non
     # order_id is filled in by the agent, not the model: the graph hides it
     # from the schema the model sees and sets it to a value that is unique to
     # the tool call. Repeating a call with the same id returns the first fill.
-    if account_id and os.getenv("DATABASE_URL"):
-        ledger = PostgresLedger(os.environ["DATABASE_URL"], account_id, initialize=False)
-        return PaperBroker(ledger).place(ticker, side, quantity, order_id)
-    return broker.place(ticker, side, quantity, order_id)
+    return account(account_id).place(ticker, side, quantity, order_id, policy=policy)
+
+
+_memory_accounts = {}
+
+
+def account(account_id):
+    if not account_id:
+        return broker
+    if os.getenv("DATABASE_URL"):
+        return PaperBroker(PostgresLedger(os.environ["DATABASE_URL"], account_id, initialize=False))
+    return _memory_accounts.setdefault(account_id, PaperBroker())
+
+
+@mcp.tool
+def preview_paper_trade(ticker: str, side: str, quantity: int, account_id: str | None = None,
+                        policy: dict | None = None) -> dict[str, Any]:
+    """Validate a proposed order without placing it."""
+    return account(account_id).place(ticker, side, quantity, preview=True, policy=policy)
 
 
 def main() -> None:

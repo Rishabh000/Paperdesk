@@ -80,7 +80,13 @@ class Replay:
                 self.fills[order_id] = data
             return json.dumps(data)
 
-        return [get_quote, search_filings, place_paper_trade]
+        @tool
+        async def preview_paper_trade(ticker: str, side: str, quantity: int) -> str:
+            """Read the recorded outcome without executing or counting a trade."""
+            data = self.records[f"{ticker}:{side}:{quantity}:{len(self.fills)}"]
+            return json.dumps({"status": "eligible"} if data["status"] == "filled" else data)
+
+        return [get_quote, search_filings, place_paper_trade, preview_paper_trade]
 
 
 if __name__ == "__main__":

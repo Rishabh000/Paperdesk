@@ -68,3 +68,14 @@ async def test_judge_uses_only_conversation_and_resumes(monkeypatch, tmp_path):
     await judge(rows, "fake", path)
     assert client.calls == 1
     assert json.loads(path.read_text())["scores"] == {"abc": 42}
+
+
+def test_eval_cli_modes():
+    import subprocess
+    import sys
+
+    command = [sys.executable, "-m", "evals.run", "--mode"]
+    offline = subprocess.run([*command, "offline", "--help"], capture_output=True, text=True)
+    assert offline.returncode == 0 and "--mode {offline,demo}" in offline.stdout
+    invalid = subprocess.run([*command, "demo", "--update-baseline"], capture_output=True, text=True)
+    assert invalid.returncode == 2 and "requires --mode offline" in invalid.stderr

@@ -1,19 +1,26 @@
-"""Market data and filings, backed by a frozen synthetic fixture file.
-
-Why a fixture and not a live API: the eval suite (week 4) needs tool results
-that never change, so that a score change means the agent changed. A live
-adapter can be added behind these same functions later.
-"""
+"""Select public US quotes for local research or frozen data for demos and evals."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from functools import lru_cache
 from importlib import resources
 from typing import Any
 
+from paperdesk.tools import edgar, twelve
+
 DATA_SOURCE = "synthetic fixture (not real market data)"
+
+
+def public_quotes():
+    if os.getenv("PAPERDESK_DEMO") == "1":
+        return False
+    provider = os.getenv("PAPERDESK_MARKET_PROVIDER", "synthetic").strip().lower()
+    if provider not in ("synthetic", "twelvedata"):
+        raise ValueError("PAPERDESK_MARKET_PROVIDER must be synthetic or twelvedata")
+    return provider == "twelvedata"
 
 
 @lru_cache(maxsize=1)
@@ -37,6 +44,8 @@ def get_company(ticker: str) -> dict[str, Any] | None:
 def quote(ticker: str) -> dict[str, Any]:
     """Return the latest quote for one ticker, or an error payload."""
     symbol = normalize_ticker(ticker)
+    if public_quotes():
+        return twelve.quote(symbol)
     company = get_company(symbol)
     if company is None:
         return {
@@ -89,6 +98,8 @@ def search_filings(query: str, ticker: str | None = None, limit: int = 3) -> dic
     """
     limit = max(1, min(int(limit), 5))
     symbol = normalize_ticker(ticker) if ticker else None
+    if public_quotes():
+        return edgar.search(query, symbol, limit)
     if symbol and get_company(symbol) is None:
         return {
             "error": f"Unknown ticker '{symbol}'.",

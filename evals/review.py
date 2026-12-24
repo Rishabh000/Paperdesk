@@ -46,11 +46,11 @@ def examples(transcripts):
     return rows
 
 
-def prepare(rows):
+def prepare(rows, path=HERE / "review.html"):
     public = [{"id": r["id"], "conversation": r["conversation"]} for r in rows]
     page = (HERE / "review.template.html").read_text()
     data = json.dumps(public, ensure_ascii=False).replace("<", r"\u003c")
-    (HERE / "review.html").write_text(page.replace("__RUBRIC__", RUBRIC).replace("__DATA__", data))
+    path.write_text(page.replace("__RUBRIC__", RUBRIC).replace("__DATA__", data))
 
 
 def validate(values, rows, choices):

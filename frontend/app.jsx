@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { Reply } from "./reply.mjs";
 import { Panel, request } from "./memory";
 import {
   Plus,
@@ -46,6 +47,11 @@ const prompts = [
   [FileText, "Filing analysis", "What are HRBR’s main risks?"],
   [ArrowRightLeft, "Paper trade", "Buy 10 shares of QNTA"],
 ];
+const researchPrompts = [
+  [ChartLine, "Market quote", "Quote AAPL"],
+  [ChartNoAxesCombined, "Compare stocks", "Compare MSFT and NVDA daily changes"],
+  [ArrowRightLeft, "Paper trade", "Buy 1 share of GOOGL"],
+];
 const sectors = { NVLX: Cpu, HRBR: Landmark, QNTA: Cloud, GRNF: Leaf, MDWY: Truck };
 function Watchlist({ stocks, ask, busy }) {
   return (
@@ -57,20 +63,20 @@ function Watchlist({ stocks, ask, busy }) {
           <button
             key={q.ticker}
             disabled={busy}
-            title={q.name + " · " + q.as_of}
+            title={q.as_of ? q.name + " · " + q.as_of : "Request a quote for " + q.name}
             onClick={() => ask("Quote " + q.ticker)}
           >
             <i className={q.ticker}>
               <Icon />
             </i>
             <b>{q.ticker}</b>
-            <span>
+            {q.price == null ? <span>Quote ↗</span> : <span>
               {money(q.price)}
               <small className={q.change >= 0 ? "gain" : "loss"}>
                 {q.change >= 0 ? "+" : ""}
                 {q.change_pct.toFixed(2)}%
               </small>
-            </span>
+            </span>}
           </button>
         );
       })}
@@ -216,7 +222,7 @@ function Composer({ busy, ask, stocks }) {
         id="input"
         ref={input}
         rows={1}
-        placeholder="Ask about a ticker or filing…"
+        placeholder="Ask about a company or ticker…"
         aria-label="Message"
         value={draft}
         maxLength={4000}
@@ -277,12 +283,21 @@ const toolNames = {
 function Message({ item }) {
   if (item.type === "tool") {
     let content = item.content;
+    let failed = item.is_error;
+    let filing;
     try {
-      if (content) content = JSON.stringify(JSON.parse(content), null, 2);
+      if (content) {
+        const result = JSON.parse(content);
+        if (item.name === "search_filings" && result.data_source === "SEC EDGAR" &&
+            /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\/\d+\/[\w.-]+\.html?$/i.test(result.filing?.url))
+          filing = result.filing;
+        failed ||= result.error || result.status === "rejected";
+        content = JSON.stringify(result, null, 2);
+      }
     } catch {}
     const status = item.declined
       ? "Declined"
-      : item.is_error
+      : failed
         ? "Not completed"
         : content
           ? "Completed"
@@ -294,6 +309,11 @@ function Message({ item }) {
           {toolNames[item.name] || item.name}
           <small>{item.args.ticker}</small> · {status}
         </summary>
+        {filing && (
+          <a href={filing.url} target="_blank" rel="noopener noreferrer">
+            Open SEC {filing.form} · Filed {filing.filed} ↗
+          </a>
+        )}
         <pre>
           {JSON.stringify(item.args, null, 2)}
           {"\n"}
@@ -306,7 +326,7 @@ function Message({ item }) {
     <div className={"msg " + item.type}>
       {item.type === "assistant" && <img src="/assets/plane.svg" alt="Paperdesk" />}
       {item.type === "error" && <TriangleAlert />}
-      <div>{item.text}</div>
+      <div>{item.type === "assistant" ? <Reply text={item.text} /> : item.text}</div>
     </div>
   );
 }
@@ -485,13 +505,26 @@ function App() {
     !locked &&
     items.at(-1)?.type === "assistant" &&
     lastTurn.some((m) => m.type === "tool" && !m.is_error && m.name !== "place_paper_trade");
+  const displayAccount = React.useMemo(() => {
+    if (!account.public_quotes) return account;
+    const latest = new Map();
+    for (const item of items) {
+      if (item.name !== "get_quote" || !item.content) continue;
+      try {
+        const quote = JSON.parse(item.content);
+        if (quote.data_source === "Twelve Data" && Number.isFinite(quote.change_pct))
+          latest.set(quote.ticker, quote);
+      } catch {}
+    }
+    return { ...account, watchlist: account.watchlist.map((q) => latest.get(q.ticker) || q) };
+  }, [account, items]);
   const composer = <Composer busy={locked} ask={ask} stocks={account.watchlist} />;
   return (
     <div className={"layout" + (collapsed ? " collapsed" : "") + (mobile ? " expanded" : "")}>
       {mobile && (
         <button className="scrim" aria-label="Dismiss navigation" onClick={() => setMobile(false)} />
       )}
-      <Side account={account} ask={ask} busy={locked} panel={show} hide={() => setMobile(false)} />
+      <Side account={displayAccount} ask={ask} busy={locked} panel={show} hide={() => setMobile(false)} />
       <main>
         <header>
           <button
@@ -526,10 +559,10 @@ function App() {
               <h1>
                 What should we <em>research?</em>
               </h1>
-              <p>Explore companies, read filings, and practice trading.</p>
+              <p>{account.public_quotes ? "Check US stock quotes, compare prices, and practice trading." : "Explore companies, read filings, and practice trading."}</p>
               {composer}
               <div id="empty">
-                {prompts.map(([Icon, title, text]) => (
+                {(account.public_quotes ? researchPrompts : prompts).map(([Icon, title, text]) => (
                   <button key={title} disabled={locked} onClick={() => ask(text)}>
                     <i>
                       <Icon />
@@ -581,7 +614,7 @@ function App() {
         )}
         <footer>
           <ShieldCheck />
-          Synthetic data · Simulated trades · Not investment advice
+          {account.public_quotes ? "Twelve Data snapshots" : "Synthetic data"} · Simulated trades · Not investment advice
         </footer>
       </main>
       {panel && (

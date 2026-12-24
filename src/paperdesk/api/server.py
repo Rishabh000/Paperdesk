@@ -37,7 +37,8 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 from paperdesk.tools import market
-from paperdesk.agent import memory, stream, notes
+from paperdesk.tools import constraints
+from paperdesk.agent import memory, stream, notes, monitor, semantic
 from paperdesk.agent.runtime import open_agent
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -51,6 +52,14 @@ ThreadId = Annotated[str, Field(pattern=THREAD_ID_PATTERN)]
 class ChatRequest(BaseModel):
     thread_id: ThreadId
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+
+class MemoryRequest(BaseModel):
+    category: Literal["preference", "research", "risk", "summary"]
+    text: str = Field(min_length=1, max_length=1000)
+
+
+MemoryKey = Annotated[str, PathParam(pattern=r"^[a-f0-9]{64}$")]
 
 
 class ApprovalRequest(BaseModel):
@@ -113,7 +122,14 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
     @app.get("/api/demo")
     async def demo_info(request: Request):
         info = {"demo": demo, "notes": bool(os.getenv("PAPERDESK_NOTES_URL"))}
-        info["watchlist"] = [market.quote(t) for t in market.load_fixtures()["companies"]]
+        info["public_quotes"] = market.public_quotes()
+        if info["public_quotes"]:
+            # Sidebar rendering should never consume data credits.
+            info["watchlist"] = [{"ticker": ticker, "name": name} for ticker, name in
+                                 [("AAPL", "Apple"), ("MSFT", "Microsoft"), ("NVDA", "NVIDIA"),
+                                  ("AMZN", "Amazon"), ("GOOGL", "Alphabet")]]
+        else:
+            info["watchlist"] = [market.quote(t) for t in market.load_fixtures()["companies"]]
         if demo:
             import psycopg
             from paperdesk.tools.ledger import STARTING_CASH
@@ -139,13 +155,59 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
     @app.get("/api/memory")
     async def read_memory(request: Request):
         store, profile = request.app.state.graph.store, request.state.profile
-        return {"blocked": await memory.blocked_symbols(store, profile),
-                "sessions": await memory.sessions(store, profile)}
+        rules = await memory.policy(store, profile)
+        result = {"blocked": rules["blocked_tickers"], "sessions": await memory.sessions(store, profile)}
+        if len(rules) > 1:
+            result["constraints"] = rules
+        if semantic.enabled(store):
+            await memory.backfill(store, profile)
+            items = await store.asearch(("semantic", profile), limit=100)
+            result["memories"] = [semantic.public(item) for item in items]
+        return result
+
+    def vector_store(request):
+        store = request.app.state.graph.store
+        if not semantic.enabled(store):
+            raise HTTPException(409, "Semantic memory requires Postgres and MiniLM.")
+        return store
+
+    async def write_memory(request, body, key=None):
+        if constraints.parse(body.text):
+            raise HTTPException(422, "Send the restriction in chat to enforce it.")
+        try:
+            return await semantic.save(vector_store(request), request.state.profile, body.category, body.text, key)
+        except LookupError as exc:
+            raise HTTPException(404, "Memory not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/memory/items")
+    async def create_item(request: Request, body: MemoryRequest):
+        return await write_memory(request, body)
+
+    @app.put("/api/memory/items/{key}")
+    async def update_item(request: Request, key: MemoryKey, body: MemoryRequest):
+        return await write_memory(request, body, key)
+
+    @app.delete("/api/memory/items/{key}")
+    async def delete_item(request: Request, key: MemoryKey):
+        try:
+            await semantic.remove(vector_store(request), request.state.profile, key)
+        except LookupError as exc:
+            raise HTTPException(404, "Memory not found.") from exc
+        return {"removed": key}
 
     @app.delete("/api/memory/blocked/{ticker}")
     async def unblock(request: Request, ticker: Annotated[str, PathParam(pattern=r"^[A-Z]{1,5}$")]):
-        await request.app.state.graph.store.adelete(("blocked", request.state.profile), ticker)
+        await memory.change(request.app.state.graph.store, request.state.profile, "blocked_tickers", ticker, remove=True)
         return {"removed": ticker}
+
+    @app.delete("/api/memory/constraints/{key}")
+    async def clear_rule(request: Request, key: str):
+        if key not in constraints.RULES:
+            raise HTTPException(404, "Unknown trading rule.")
+        await memory.change(request.app.state.graph.store, request.state.profile, key, remove=True)
+        return {"removed": key}
 
     async def owned_snapshot(request: Request, thread_id: str):
         snapshot = await stream.thread_snapshot(request.app.state.graph, thread_id)
@@ -161,9 +223,16 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
     async def snapshot_of_idle_thread(request: Request, thread_id: str) -> dict[str, Any]:
         if thread_id in running:
             raise HTTPException(409, "This conversation already has a run in progress.")
-        return await owned_snapshot(request, thread_id)
+        trace = monitor.Trace(thread_id, request.state.profile, request.url.path.rsplit("/", 1)[-1])
+        request.state.trace = trace
+        token = monitor.CURRENT.set(trace)
+        try:
+            with monitor.step("Load conversation"):
+                return await owned_snapshot(request, thread_id)
+        finally:
+            monitor.CURRENT.reset(token)
 
-    def streaming_response(thread_id: str, events: AsyncIterator[stream.Event]) -> StreamingResponse:
+    def streaming_response(request: Request, thread_id: str, events: AsyncIterator[stream.Event]) -> StreamingResponse:
         async def event_stream() -> AsyncIterator[str]:
             if thread_id in running:
                 yield sse({"type": "error", "message": "This conversation already has a run in progress."})
@@ -171,8 +240,13 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
                 return
             running.add(thread_id)
             try:
-                async for event in events:
-                    yield sse(event)
+                with monitor.recording(request.state.trace) as trace:
+                    if trace.action in {"approval", "resume"}:
+                        with monitor.step("Resume execution"):
+                            first = await anext(events)
+                        yield sse(first)
+                    async for event in events:
+                        yield sse(event)
             finally:
                 # Also reached when the browser disconnects mid-stream. The run
                 # is cancelled, and its last checkpoint can be resumed later.
@@ -182,7 +256,7 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
             event_stream(),
             media_type="text/event-stream",
             # Stop proxies from buffering the stream into one lump.
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"X-Run-ID": str(request.state.trace.id), "Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/health")
@@ -208,7 +282,7 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return streaming_response(
-            body.thread_id, stream.send_message(request.app.state.graph, body.thread_id, body.message,
+            request, body.thread_id, stream.send_message(request.app.state.graph, body.thread_id, body.message,
                                                 profile=request.state.profile)
         )
 
@@ -225,7 +299,7 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         if set(body.decisions) != asked:
             raise HTTPException(422, "Decisions must name exactly the trades that are waiting for approval.")
         return streaming_response(
-            thread_id, stream.send_decisions(request.app.state.graph, thread_id, dict(body.decisions))
+            request, thread_id, stream.send_decisions(request.app.state.graph, thread_id, dict(body.decisions))
         )
 
     @app.post("/api/threads/{thread_id}/resume")
@@ -235,7 +309,7 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         snapshot = await snapshot_of_idle_thread(request, thread_id)
         if not snapshot["unfinished"]:
             raise HTTPException(409, "This conversation has nothing to resume.")
-        return streaming_response(thread_id, stream.resume(request.app.state.graph, thread_id))
+        return streaming_response(request, thread_id, stream.resume(request.app.state.graph, thread_id))
 
     @app.get("/results")
     async def results() -> FileResponse:

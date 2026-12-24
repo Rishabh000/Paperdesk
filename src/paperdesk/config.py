@@ -25,7 +25,13 @@ def database_url() -> str | None:
     return os.getenv("DATABASE_URL", "").strip() or None
 
 
-def load_model() -> BaseChatModel:
+def budget_enabled() -> bool:
+    return os.getenv("PAPERDESK_DEMO") != "1" and any(
+        k in os.environ for k in ("PAPERDESK_DAILY_BUDGET_USD", "PAPERDESK_REQUEST_BUDGET_USD")
+    )
+
+
+def load_model(*, output_limit: int | None = None) -> BaseChatModel:
     """Build the chat model named by PAPERDESK_MODEL.
 
     The value is a "provider:model" string understood by LangChain's
@@ -42,4 +48,13 @@ def load_model() -> BaseChatModel:
             "PAPERDESK_MODEL is not set. Copy .env.example to .env and set it to a "
             "'provider:model' string, for example 'anthropic:claude-haiku-5-5'."
         )
+    if budget_enabled():
+        if not output_limit:
+            raise ValueError("Use open_agent to initialize the spending ledger.")
+        if not name.startswith("google_genai:"):
+            return init_chat_model(name, max_tokens=output_limit, max_retries=0)
+        # Google SDK counts attempts including the initial request. LangGraph
+        # retries separately, with a fresh reservation for each attempt.
+        return init_chat_model(name, max_output_tokens=output_limit, max_retries=1,
+                               use_interactions_api=False, vertexai=False)
     return init_chat_model(name)

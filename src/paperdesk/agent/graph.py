@@ -25,7 +25,7 @@ from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolCall, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -39,7 +39,9 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.types import RetryPolicy, interrupt
 from typing_extensions import NotRequired, TypedDict
 
-from paperdesk.agent import memory
+from paperdesk.tools import constraints
+from paperdesk.agent import conversation, memory, monitor
+from paperdesk.agent.budget import Budget, LimitReached
 from paperdesk.agent.prompts import SYSTEM_PROMPT
 from paperdesk.config import MODEL_TIMEOUT, TOOL_TIMEOUT
 
@@ -70,7 +72,15 @@ class AgentState(TypedDict):
     or be killed, and pick up where it left off.
     """
 
+    active_ticker: NotRequired[str | None]
+    previous_tickers: NotRequired[list[str]]
+    pending_trade: NotRequired[dict | None]
+    missing_arguments: NotRequired[list[str]]
+    last_intent: NotRequired[str | None]
+    conversation_summary: NotRequired[str]
+    requested_orders: NotRequired[list[dict]]
     profile: NotRequired[str]
+    denied: NotRequired[dict[str, str]]
     blocked: NotRequired[list[str]]
     messages: Annotated[list[AnyMessage], add_messages]
 
@@ -107,7 +117,8 @@ def request_approval(state: AgentState, blocked: set[str] | None = None) -> dict
     interrupt().
     """
     trades = [call for call in pending_tool_calls(state["messages"]) if call["name"] == TRADE_TOOL]
-    eligible = [c for c in trades if str(c["args"].get("ticker", "")).strip().upper() not in (blocked or set())]
+    denied = state.get("denied", {})
+    eligible = [c for c in trades if c["id"] not in denied and str(c["args"].get("ticker", "")).strip().upper() not in (blocked or set())]
     decisions = {}
     if eligible:
         decisions = interrupt(
@@ -134,7 +145,11 @@ def request_approval(state: AgentState, blocked: set[str] | None = None) -> dict
         for call in trades
         if call in eligible and decisions.get(call["id"]) != APPROVE
     ]
-    rejected.extend(blocked_result(call) for call in trades if call not in eligible)
+    for call in trades:
+        if call["id"] in denied:
+            rejected.append(ToolMessage(content=denied[call["id"]], name=TRADE_TOOL, tool_call_id=call["id"]))
+        elif call not in eligible:
+            rejected.append(blocked_result(call))
     return {"messages": rejected}
 
 
@@ -167,6 +182,8 @@ def is_transient(error: Exception) -> bool:
     if isinstance(error, (NodeTimeoutError, ConnectionError, TimeoutError)):
         return True
     status = getattr(error, "status_code", None)
+    if status is None:
+        status = getattr(error, "code", None)  # Google GenAI HTTP errors
     if isinstance(status, int):
         return status in (408, 409, 429) or status >= 500
     # Provider SDKs raise their own connection and timeout types.
@@ -180,6 +197,7 @@ def model_facing_schema(tool: BaseTool) -> dict[str, Any]:
         parameters = schema["function"]["parameters"]
         parameters.get("properties", {}).pop(ORDER_ID_ARG, None)
         parameters.get("properties", {}).pop("account_id", None)
+        parameters.get("properties", {}).pop("policy", None)
         if ORDER_ID_ARG in parameters.get("required", []):
             parameters["required"].remove(ORDER_ID_ARG)
     return schema
@@ -191,35 +209,119 @@ def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     *,
     store: BaseStore | None = None,
+    budget: Budget | None = None,
     model_timeout: float = MODEL_TIMEOUT,
     tool_timeout: float = TOOL_TIMEOUT,
 ) -> CompiledStateGraph:
     """Wire the model and tools into a compiled, runnable graph."""
     # bind_tools sends each tool's name, description and argument schema to the
     # model, so it can reply with a structured tool call instead of text.
-    model_with_tools = model.bind_tools([model_facing_schema(tool) for tool in tools])
     tools_by_name = {tool.name: tool for tool in tools}
+    preview = tools_by_name.pop("preview_paper_trade", None)
+    schemas = [model_facing_schema(tool) for tool in tools_by_name.values()]
+    model_with_tools = model.bind_tools(schemas)
 
     if store is None:
         store = InMemoryStore()
+
+    async def preflight(call, profile, rules):
+        args = dict(call["args"])
+        if preview is not None:
+            if "account_id" in preview.args:
+                args.update(account_id=profile, policy=rules)
+            try:
+                async with asyncio.timeout(tool_timeout):
+                    result = await preview.ainvoke({"type": "tool_call", "id": call["id"],
+                                                    "name": preview.name, "args": args})
+                data = json.loads(result.text)
+                if result.status != "error" and data.get("status") == "eligible":
+                    return None
+                if data.get("status") == "rejected":
+                    return result.text
+            except GraphBubbleUp:
+                raise
+            except Exception:
+                pass
+        return json.dumps({"status": "rejected", "simulated": True, "reason": "Order validation unavailable."})
 
     async def call_model(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         thread = config.get("configurable", {}).get("thread_id", "")
         profile = state.get("profile", "")
         messages = state["messages"]
-        extra, recent = await memory.context(store, profile, thread, messages)
-        response = await model_with_tools.ainvoke([SystemMessage(SYSTEM_PROMPT + extra), *recent])
+        update, clarification = {}, None
+        if isinstance(messages[-1], HumanMessage):
+            text = messages[-1].text
+            rule = constraints.parse(text)
+            if profile and rule and rule[0] != "blocked_tickers":
+                update = {"requested_orders": [], "pending_trade": None, "missing_arguments": [], "last_intent": "constraint"}
+                clarification = f"Saved trading rule for this profile. {text.strip()}"
+            else:
+                update, clarification = conversation.resolve(state, text)
+        current = {**state, **update}
+        orders = current.get("requested_orders", [])
+        context = {k: current.get(k) for k in ("active_ticker", "previous_tickers", "last_intent", "requested_orders")}
+        with monitor.step("Retrieve memory"):
+            extra, recent = await memory.context(store, profile, thread, messages, context)
+        update["conversation_summary"] = memory.summary(messages[:len(messages) - len(recent)])
+        prompt = [SystemMessage(SYSTEM_PROMPT + extra), *recent]
+        try:
+            if clarification:
+                with monitor.step("Generate response") as span:
+                    span["status"] = "clarification_or_cancel"
+                    response = AIMessage(clarification)
+            else:
+                name = "Generate response" if isinstance(messages[-1], ToolMessage) else "Invoke LLM"
+                with monitor.step(name, "llm") as span:
+                    monitor.model_info(span, model, budget)
+                    if budget is None:
+                        response = await model_with_tools.ainvoke(prompt)
+                    else:
+                        response = await budget.invoke(model_with_tools, prompt, schemas, messages, span=span)
+                    monitor.usage(span, response, budget)
+                    span["tool_count"] = len(response.tool_calls)
+        except LimitReached as exc:
+            response = AIMessage(str(exc))
+
+        # Check the model's proposed arguments against explicit user instructions
+        # before emitting tool_start or entering the approval interrupt.
+        trades = [c for c in response.tool_calls if c["name"] == TRADE_TOOL]
+        if trades:
+            ids = [call["id"] for call in response.tool_calls]
+            valid = all(
+                set(call["args"]) == {"ticker", "side", "quantity"}
+                and isinstance(call["args"]["ticker"], str)
+                and conversation.matches(order, call["args"])
+                for order, call in zip(orders, trades)
+            )
+            if not valid or len(trades) > len(orders) or not all(ids) or len(set(ids)) != len(ids):
+                response = AIMessage("Please confirm the ticker, buy or sell, and whole share count in one request.")
+                update["requested_orders"] = []
+            else:
+                update["requested_orders"] = orders[len(trades):]
+        if not response.tool_calls:
+            update["requested_orders"] = []
         if profile and not response.tool_calls:
-            await store.aput(("sessions", profile), thread, {"summary": memory.summary([*messages, response])})
-        blocked = await memory.blocked_symbols(store, profile) if profile and response.tool_calls else []
-        return {"messages": [response], "blocked": blocked}
+            with monitor.step("Save memory"):
+                await memory.save_session(store, profile, thread, [*messages, response])
+        rules = await memory.policy(store, profile) if profile and response.tool_calls else {}
+        blocked = rules.get("blocked_tickers", [])
+        denied = {}
+        for call in response.tool_calls:
+            if call["name"] == TRADE_TOOL and call["args"]["ticker"].strip().upper() not in blocked:
+                with monitor.step("Validate paper order", "tool") as span:
+                    refusal = await preflight(call, profile, rules)
+                    if refusal:
+                        denied[call["id"]] = refusal
+                        span["failure"] = "order_rejected"
+        return {**update, "messages": [response], "blocked": blocked, "denied": denied}
 
     async def approve(state: AgentState):
         # Use the original list when replaying this node on resume. New restrictions
         # are enforced separately at execution time.
-        return request_approval(state, set(state.get("blocked", [])))
+        with monitor.step("Approval interrupt"):
+            return request_approval(state, set(state.get("blocked", [])))
 
-    async def run_tools(state: AgentState, config: RunnableConfig) -> dict[str, list[AnyMessage]]:
+    async def run_tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Run every unanswered tool call at once and return one result per call.
 
         A tool that fails becomes an error message the model can read and
@@ -236,12 +338,16 @@ def build_graph(
                 return failed(f"Error: there is no tool named '{call['name']}'. Tools: {sorted(tools_by_name)}.")
             args = dict(call["args"])
             if call["name"] == TRADE_TOOL:
-                args.pop("account_id", None)
+                for key in ("account_id", "policy", ORDER_ID_ARG):
+                    args.pop(key, None)
             if call["name"] == TRADE_TOOL and state.get("profile"):
                 if "account_id" in tool.args:
                     args["account_id"] = state["profile"]
                 # Recheck at execution time in case another session changed the list.
-                blocked = await memory.blocked_symbols(store, state["profile"])
+                rules = await memory.policy(store, state["profile"])
+                if "policy" in tool.args:
+                    args["policy"] = rules
+                blocked = rules["blocked_tickers"]
                 if str(args.get("ticker", "")).strip().upper() in blocked:
                     return blocked_result(call)
             if call["name"] == TRADE_TOOL and thread_id:
@@ -257,7 +363,41 @@ def build_graph(
                 return failed(f"Error: {exc}\nFix the arguments and try again, or tell the user what went wrong.")
 
         calls = pending_tool_calls(state["messages"])
-        return {"messages": list(await asyncio.gather(*(run_one(call) for call in calls)))}
+        async def measured(call):
+            with monitor.step("Execute MCP tool", "tool") as span:
+                span["tool"] = call["name"] if call["name"] in tools_by_name else "unknown"
+                result = await run_one(call)
+                if result.status == "error":
+                    span["failure"] = "restriction" if "restriction" in result.text else "tool_error"
+                else:
+                    try:
+                        payload = json.loads(result.text)
+                    except ValueError:
+                        payload = None
+                    if isinstance(payload, dict) and "error" in payload:
+                        span["failure"] = "tool_result_error"
+                    elif isinstance(payload, dict) and payload.get("status") == "rejected":
+                        span["failure"] = "order_rejected"
+                return result
+
+        results = list(await asyncio.gather(*(measured(call) for call in calls)))
+        update = {"messages": results}
+        # A company name may resolve to a symbol only through the tool. Do
+        # not infer a single referent from multi-company research.
+        if len(calls) == 1 and calls[0]["name"] in {"get_quote", "search_filings"}:
+            try:
+                payload = json.loads(results[0].text)
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict) and payload.get("error"):
+                update["active_ticker"] = None
+            elif isinstance(payload, dict) and state.get("last_intent") in {"quote", "filing"}:
+                ticker = payload.get("ticker")
+                if isinstance(ticker, str) and ticker.isascii() and ticker.isalpha() and len(ticker) <= 5:
+                    ticker = ticker.upper()
+                    update["active_ticker"] = ticker
+                    update["previous_tickers"] = list(dict.fromkeys([*state.get("previous_tickers", []), ticker]))
+        return update
 
     builder = StateGraph(AgentState)
     # timeout caps one attempt at a node. retry_policy says which failures earn

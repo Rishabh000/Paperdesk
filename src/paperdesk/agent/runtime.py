@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastmcp.client.transports import StdioTransport
-from langchain.mcp import MCPAdapter
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -17,7 +17,9 @@ from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
 
 from paperdesk import config
+from paperdesk.agent.budget import Budget
 from paperdesk.agent.graph import build_graph
+from paperdesk.tools import edgar, market
 
 log = logging.getLogger(__name__)
 
@@ -27,13 +29,17 @@ def tool_server_transport(database_url: str | None) -> StdioTransport:
 
     sys.executable is used so the child runs in the same virtual environment
     as the agent. A stdio server does not inherit the parent's environment
-    (only basics such as PATH), so the database URL is passed explicitly and
-    the API keys never reach the tool process.
+    (only basics such as PATH). Forward only storage and market configuration.
     """
+    env = {"DATABASE_URL": database_url or "", "PAPERDESK_MARKET_PROVIDER": "synthetic"}
+    if market.public_quotes():
+        env.update(PAPERDESK_MARKET_PROVIDER="twelvedata", SEC_USER_AGENT=edgar.contact(),
+                   TWELVE_DATA_API_KEY=os.getenv("TWELVE_DATA_API_KEY", ""),
+                   PAPERDESK_QUOTE_CACHE_SECONDS=os.getenv("PAPERDESK_QUOTE_CACHE_SECONDS", "60"))
     return StdioTransport(
         command=sys.executable,
         args=["-m", "paperdesk.tools.server"],
-        env={"DATABASE_URL": database_url or ""},
+        env=env,
     )
 
 
@@ -57,11 +63,13 @@ async def open_storage(database_url: str | None) -> AsyncIterator[tuple[BaseChec
         database_url,
         max_size=10,
         open=False,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
+                "options": "-c hnsw.iterative_scan=strict_order"},
     ) as pool:
         saver = AsyncPostgresSaver(pool)
         await saver.setup()  # creates the checkpoint tables on first use
-        store = AsyncPostgresStore(pool)
+        from paperdesk.agent.embeddings import index_config
+        store = AsyncPostgresStore(pool, index=index_config())
         await store.setup()
         yield saver, store
 
@@ -80,7 +88,10 @@ async def open_agent(
     a scripted fake). database_url defaults to DATABASE_URL; the checkpoints
     and the paper account both go there.
     """
+    from langchain.mcp import MCPAdapter
+
     database_url = database_url or config.database_url()
+    budget = await Budget.configured(database_url) if model is None and config.budget_enabled() else None
     async with (
         MCPAdapter(tool_server_transport(database_url)) as adapter,
         open_storage(database_url) as (checkpointer, store),
@@ -89,10 +100,11 @@ async def open_agent(
         # into a LangChain tool the model can call.
         tools = await adapter.list_tools()
         yield build_graph(
-            model or config.load_model(),
+            model or config.load_model(output_limit=budget.output if budget else None),
             tools,
             checkpointer,
             store=store,
+            budget=budget,
             model_timeout=model_timeout,
             tool_timeout=tool_timeout,
         )

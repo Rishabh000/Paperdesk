@@ -7,9 +7,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from paperdesk.agent.memory import BLOCK
+from paperdesk.agent.conversation import resolve, symbols
+from paperdesk.tools.constraints import BLOCK
+from paperdesk.agent.semantic import classify
 from paperdesk.agent.stream import tool_text
-from paperdesk.tools.market import load_fixtures
 
 
 def render(message):
@@ -27,34 +28,54 @@ def render(message):
     if "fill_id" in data:
         return (f"Simulated {data['side']} of {data['quantity']} {data['ticker']} at ${data['price']:.2f}. "
                 f"Cash ${data['cash_after']:,.2f} · Position {data['position_after']} shares.")
-    return (f"{data['name']} ({data['ticker']}) · ${data['price']:.2f} ({data['change_pct']:+.2f}%)\n"
+    return (f"{data['name']} ({data['ticker']}) · ${data['price']:.2f} ({data['change']:+.2f}, {data['change_pct']:+.2f}%)\n"
             f"Range ${data['day_low']:.2f}–${data['day_high']:.2f} · Synthetic quote as of {data['as_of']}.")
 
 
-def reply(message):
+def reply(message, context=None):
     if isinstance(message, ToolMessage):
         return AIMessage(render(message))
     text = message.text.strip()
     block = BLOCK.fullmatch(text)
     if block:
         return AIMessage(f"{block[1].upper()} is blocked in this demo profile.")
-    trade = re.fullmatch(r"(buy|sell)\s+([1-9]\d{0,6})\s+(?:shares?\s+(?:of\s+)?)?\$?([A-Za-z]{1,5})[.!]?", text, re.I)
-    if trade:
-        side, quantity, ticker = trade.groups()
-        name = "place_paper_trade"
-        args = {"ticker": ticker.upper(), "quantity": int(quantity), "side": side.lower()}
-    else:
-        if re.search(r"\b(buy|sell)\b", text, re.I):
-            return AIMessage("For a simulated order, use a side, whole share count and ticker, e.g. Buy 2 QNTA.")
-        symbols = [t for t, c in load_fixtures()["companies"].items()
-                   if re.search(rf"\b{t}\b", text, re.I) or c["name"].lower() in text.lower()]
-        if len(symbols) != 1:
-            return AIMessage("Ask about one synthetic ticker — NVLX, HRBR, QNTA, GRNF or MDWY. Try “NVLX risks”.")
-        args = {"ticker": symbols[0]}
+    if context is None:
+        context, question = resolve({}, text)
+        if question:
+            return AIMessage(question)
+    if context.get("semantic") and classify(text):
+        return AIMessage("Saved to your memory. You can edit or delete it in the Memory panel.")
+    if context.get("matches") and context.get("last_intent") not in {"trade", "recall"} and not symbols(text):
+        return AIMessage("Related memories from earlier chats:\n" + "\n".join(
+            "- " + item["text"] for item in context["matches"]))
+    ticker = context.get("active_ticker")
+    intent = context.get("last_intent")
+    orders = context.get("requested_orders")
+    if orders:
+        return AIMessage("", tool_calls=[
+            {"name": "place_paper_trade", "args": order, "id": uuid4().hex}
+            for order in orders
+        ])
+    if intent == "recall":
+        history = context.get("previous_tickers", [])
+        return AIMessage(f"You first asked about {history[0]}." if history else "No earlier ticker found.")
+    if len(symbols(text)) > 1:
+        return AIMessage("Which ticker should I research first?")
+    if intent == "filing":
+        name = "search_filings"
+        query = re.sub(r"^.*?filings? (?:for|about) ", "", text, flags=re.I).strip(".?!")
+        if re.search(r"\brisk[s]?\b", text, re.I):
+            query = "risk"
+        elif "management" in text.lower():
+            query = "management"
+        args = {"query": query}
+        if ticker:
+            args["ticker"] = ticker
+    elif ticker and (intent == "quote" or symbols(text)):
         name = "get_quote"
-        if re.search("filing|risk|revenue|dividend|margin|10-[kq]|research", text, re.I):
-            name = "search_filings"
-            args["query"] = text
+        args = {"ticker": ticker}
+    else:
+        return AIMessage("Which ticker do you mean? Try “Quote NVLX” or “HRBR risks”.")
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": uuid4().hex}])
 
 
@@ -67,4 +88,8 @@ class DemoModel(BaseChatModel):
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        return ChatResult(generations=[ChatGeneration(message=reply(messages[-1]))])
+        context = None
+        if messages[0].type == "system" and '"conversation"' in messages[0].text:
+            saved = json.loads(messages[0].text.rsplit("\n", 1)[-1])
+            context = dict(saved["conversation"], matches=saved.get("relevant_memories"), semantic=saved.get("semantic"))
+        return ChatResult(generations=[ChatGeneration(message=reply(messages[-1], context))])

@@ -8,7 +8,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_DB: paperdesk_test
           POSTGRES_USER: paperdesk
@@ -30,7 +30,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev]"
-      - run: python -m evals.run
+      - run: python -m paperdesk.agent.embeddings
+      - run: python -m evals.run --mode offline
+      - name: Check actual demo model against frozen scenarios
+        run: python -m evals.run --mode demo
       - run: python -m pytest -q
       - name: Verify generated review and baseline
         run: |

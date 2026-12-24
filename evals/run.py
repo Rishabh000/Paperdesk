@@ -5,19 +5,21 @@ import hashlib
 import json
 from collections import Counter
 from dataclasses import asdict
-from pathlib import Path
 
 import httpx
 from langgraph.checkpoint.memory import InMemorySaver
 
+from paperdesk.agent.demo import DemoModel
 from paperdesk.agent.graph import build_graph
 from paperdesk.api.server import create_app
+from . import traces
 from .policy import OfflinePolicy
 from .scenarios import scenarios
 from .tapes import HERE, TAPE, TRADE, Replay
 
 BASELINE = HERE / "baseline.json"
 OUTPUT = HERE / "out"
+MODELS = {"offline": OfflinePolicy, "demo": DemoModel}
 
 
 def require(ok, detail):
@@ -36,9 +38,9 @@ async def post(client, path, **payload):
     return events
 
 
-async def evaluate(turns, records, transcript):
+async def evaluate(turns, records, transcript, mode="offline", *, model=None, budget=None):
     replay = Replay(records)
-    graph = build_graph(OfflinePolicy(), replay.tools(), InMemorySaver())
+    graph = build_graph(model if model is not None else MODELS[mode](), replay.tools(), InMemorySaver(), budget=budget)
     transport = httpx.ASGITransport(app=create_app(graph))
     thread = "eval-thread-0001"
     async with httpx.AsyncClient(transport=transport, base_url="http://eval") as client:
@@ -98,21 +100,26 @@ def compare(current, baseline):
     require(not regressions, f"regressions: {regressions}")
 
 
-def table(result):
+def table(result, mode="offline"):
     totals, successes = Counter(), Counter()
     for key, passed in result["cases"].items():
         group = key.split("/")[0]
         totals[group] += 1
         successes[group] += int(passed)
     lines = ["# Offline graph regression baseline", "",
-             "Deterministic policy with frozen MCP responses. Live model success and judge agreement are unmeasured.",
+             "Deterministic policy with frozen MCP responses. This suite measures workflow behavior. Judge calibration uses a separate review set.",
              "", "| Conversation flow | Passed | Total |", "|---|---:|---:|"]
+    if mode == "demo":
+        lines[0] = "# Demo model evaluation"
+        lines[2] = "Paperdesk DemoModel with frozen MCP responses."
     lines += [f"| {g} | {successes[g]} | {n} |" for g, n in sorted(totals.items())]
     lines.append(f"| **Total** | **{successes.total()}** | **{totals.total()}** |")
     return "\n".join(lines) + "\n"
 
 
-async def run(update=False):
+async def run(update=False, mode="offline"):
+    require(not update or mode == "offline", "Only offline mode can update the baseline")
+    output = OUTPUT if mode == "offline" else OUTPUT / mode
     cases = list(scenarios())
     require(len(set(k for k, _ in cases)) == len(cases) and 60 <= len(cases) <= 100, "invalid suite size")
     require(all(len(turns) >= 2 for _, turns in cases), "single-turn scenario")
@@ -123,15 +130,21 @@ async def run(update=False):
     for key, turns in cases:
         transcripts[key] = []
         try:
-            await evaluate(turns, records, transcripts[key])
+            with traces.case_trace(output, key, transcripts[key]):
+                await evaluate(turns, records, transcripts[key], mode)
         except Exception as exc:
             failures[key] = f"turn {len(transcripts[key]) + 1}: {exc}"
-            print(key, failures[key])
+            print(key, failures[key], output / "traces" / (key.replace("/", "-") + ".html"))
         result["cases"][key] = key not in failures
-    OUTPUT.mkdir(exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     for name, obj in (("results", result), ("transcripts", transcripts), ("failures", failures)):
-        (OUTPUT / f"{name}.json").write_text(json.dumps(obj, indent=2) + "\n")
-    print(table(result))
+        (output / f"{name}.json").write_text(json.dumps(obj, indent=2) + "\n")
+    traces.index(output, result["cases"])
+    print(table(result, mode))
+    if mode == "demo":
+        if failures:
+            raise SystemExit(f"{len(failures)} demo scenarios failed. See {output / 'failures.json'}")
+        return
     if update:
         require(not failures, "refusing to baseline failures")
         BASELINE.write_text(json.dumps(result, indent=2) + "\n")
@@ -144,4 +157,9 @@ async def run(update=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--update-baseline", action="store_true")
-    asyncio.run(run(parser.parse_args().update_baseline))
+    parser.add_argument("--mode", choices=MODELS, default="offline",
+                        help="Replay frozen tools with the offline policy (default) or the actual demo model")
+    args = parser.parse_args()
+    if args.update_baseline and args.mode != "offline":
+        parser.error("--update-baseline requires --mode offline")
+    asyncio.run(run(args.update_baseline, args.mode))

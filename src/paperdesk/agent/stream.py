@@ -27,6 +27,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
+from paperdesk.agent import monitor
 from paperdesk.agent.graph import AGENT, APPROVAL, TOOLS, was_declined
 from paperdesk.config import RECURSION_LIMIT
 
@@ -54,7 +55,8 @@ async def send_decisions(graph: CompiledStateGraph, thread_id: str, decisions: d
     """Answer the pending approval request. decisions maps tool call id to "approve" or "reject"."""
     # Bare dictionaries keyed by hex tool-call IDs can be interpreted as an
     # interrupt map. Always address the specific LangGraph interrupt.
-    state = await graph.aget_state(thread_config(thread_id))
+    with monitor.tracing_context(enabled=False):
+        state = await graph.aget_state(thread_config(thread_id))
     pending, = state.interrupts
     async for event in _run(graph, thread_id, Command(resume={pending.id: decisions})):
         yield event
@@ -80,11 +82,18 @@ async def _run(graph: CompiledStateGraph, thread_id: str, graph_input: Any) -> A
     # The id of the model reply whose tokens are being streamed. If the model
     # node is retried, a second reply starts before the first was finished,
     # and the client is told to drop the partial text.
+    trace = monitor.CURRENT.get()
+    if trace is None:
+        action = "approval" if isinstance(graph_input, Command) else "resume" if graph_input is None else "chat"
+        with monitor.recording(monitor.Trace(thread_id, (graph_input or {}).get("profile", "") if isinstance(graph_input, dict) else "", action)):
+            async for event in _run(graph, thread_id, graph_input):
+                yield event
+        return
     streaming_id: str | None = None
     try:
         async for part in graph.astream(
             graph_input,
-            config=thread_config(thread_id),
+            config={**thread_config(thread_id), "run_id": trace.id},
             durability="sync",
             stream_mode=["messages", "updates"],
             version="v2",
@@ -119,11 +128,13 @@ async def _run(graph: CompiledStateGraph, thread_id: str, graph_input: Any) -> A
                         elif node in (TOOLS, APPROVAL) and isinstance(message, ToolMessage):
                             yield tool_end_event(message)
     except GraphRecursionError:
+        trace.meta["failure"] = "recursion_limit"
         yield {
             "type": "error",
             "message": f"Stopped after {RECURSION_LIMIT} steps without reaching an answer.",
         }
     except Exception as exc:  # noqa: BLE001 - surfaced to the client as an event
+        trace.meta["failure"] = monitor.category(exc)
         yield {"type": "error", "message": f"{type(exc).__name__}: {exc}"}
     yield {"type": "done"}
 
@@ -154,7 +165,8 @@ async def thread_snapshot(graph: CompiledStateGraph, thread_id: str) -> dict[str
       pending_approval: {"trades": [...]} while the run waits for the user, else None.
       unfinished:       True if the run stopped part-way and can be resumed.
     """
-    state = await graph.aget_state(thread_config(thread_id))
+    with monitor.tracing_context(enabled=False):
+        state = await graph.aget_state(thread_config(thread_id))
     messages: list[AnyMessage] = state.values.get("messages", [])
 
     items: list[dict[str, Any]] = []

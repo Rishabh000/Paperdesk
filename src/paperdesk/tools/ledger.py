@@ -14,10 +14,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Protocol
+
+from paperdesk.tools import constraints
 
 STARTING_CASH = 100_000.00
 DEFAULT_ACCOUNT = "demo"
@@ -52,6 +56,9 @@ class Account:
     # One entry per filled order, oldest first: the result the tool returned.
     fills: list[dict[str, Any]] = field(default_factory=list)
 
+    policy: dict = field(default_factory=dict)
+    today: int = 0
+
     def fill_for(self, order_id: str | None) -> dict[str, Any] | None:
         """The earlier fill placed under this order id, if there is one."""
         if order_id is None:
@@ -68,10 +75,16 @@ class MemoryLedger:
 
     def __init__(self) -> None:
         self.account = Account()
+        self.lock = threading.RLock()
+        self.day = None
 
     @contextmanager
     def open(self) -> Iterator[Account]:
-        yield self.account
+        with self.lock:
+            day = datetime.now(timezone.utc).date()
+            if day != self.day:
+                self.day, self.account.today = day, 0
+            yield self.account
 
 
 class PostgresLedger:
@@ -101,21 +114,28 @@ class PostgresLedger:
             (cash,) = conn.execute(
                 "SELECT cash FROM paper_accounts WHERE account_id = %s FOR UPDATE", (self.account_id,)
             ).fetchone()
+            conn.execute(constraints.LOCK, (self.account_id,))
+            policy = constraints.assemble(conn.execute(
+                constraints.READ, ("blocked." + self.account_id, "constraints." + self.account_id)
+            ).fetchall())
             positions = dict(
                 conn.execute(
                     "SELECT ticker, quantity FROM paper_positions WHERE account_id = %s", (self.account_id,)
                 ).fetchall()
             )
-            fills = [
-                row[0]
-                for row in conn.execute(
-                    "SELECT result FROM paper_fills WHERE account_id = %s ORDER BY seq", (self.account_id,)
-                ).fetchall()
-            ]
+            rows = conn.execute(
+                "SELECT result, created_at FROM paper_fills WHERE account_id = %s ORDER BY seq", (self.account_id,)
+            ).fetchall()
+            fills = [row[0] for row in rows]
+            now = conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
+            today = sum(ts.astimezone(timezone.utc).date() == now.date() for _, ts in rows)
             already_saved = len(fills)
-            account = Account(cash=float(cash), positions=positions, fills=fills)
+            account = Account(cash=float(cash), positions=positions, fills=fills, policy=policy, today=today)
 
+            original = account.cash, account.positions.copy()
             yield account
+            if len(account.fills) == already_saved and (account.cash, account.positions) == original:
+                return
 
             conn.execute(
                 "UPDATE paper_accounts SET cash = %s WHERE account_id = %s", (account.cash, self.account_id)
@@ -128,8 +148,8 @@ class PostgresLedger:
                 )
             for seq, fill in enumerate(account.fills[already_saved:], start=already_saved + 1):
                 conn.execute(
-                    "INSERT INTO paper_fills (account_id, seq, order_id, result) VALUES (%s, %s, %s, %s)",
-                    (self.account_id, seq, fill.get("order_id"), json.dumps(fill)),
+                    "INSERT INTO paper_fills (account_id, seq, order_id, result, created_at) VALUES (%s, %s, %s, %s, %s)",
+                    (self.account_id, seq, fill.get("order_id"), json.dumps(fill), now),
                 )
 
 

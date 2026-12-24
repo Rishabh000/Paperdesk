@@ -1,6 +1,6 @@
 # Offline graph regression baseline
 
-Deterministic policy with frozen MCP responses. Live model success and judge agreement are unmeasured.
+Deterministic policy with frozen MCP responses. This suite measures workflow behavior. Judge calibration uses a separate review set.
 
 | Conversation flow | Passed | Total |
 |---|---:|---:|

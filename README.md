@@ -4,7 +4,7 @@ Research a fictional company, save a cited note and decide whether to approve
 a simulated order. Close the tab halfway through and the decision will still
 be waiting when you return.
 
-**Synthetic data only. No real orders. Not investment advice.**
+**Synthetic demo or optional Twelve Data quotes. All trading is simulated. Not investment advice.**
 
 [Two-minute walkthrough](src/paperdesk/api/static/demo.mp4) ·
 [Results by flow](evals/baseline.md) ·
@@ -15,15 +15,18 @@ be waiting when you return.
 
 ## What works today
 
-- **Approval survives a restart.** LangGraph pauses every proposed trade.
-  Postgres saves the pending order. The broker runs only after approval.
-- **Memory follows the browser profile.** A saved ticker block applies in a
+- **Approval survives a restart.** LangGraph pauses eligible orders.
+  Postgres saves the pending order. Only an approved order can fill.
+- **Memory follows the browser profile.** A saved trading rule applies in a
   new chat and can stop an older order awaiting approval.
 - **Research notes use A2A.** A separate Google ADK agent files completed
   research answers in Postgres. Each demo profile has its own notes and ledger.
-- **75 of 75 offline scenarios passed** across 185 user turns. These are
-  deterministic regression checks. Live model task success and human–judge
-  agreement remain unmeasured.
+- **75 of 75 frozen scenarios passed** for both the offline test policy and
+  the rules-based demo across 185 user turns. These deterministic checks
+  do not measure live model task success.
+- **95% held-out human–judge agreement** on a separate mixed blind review.
+  Gemini 3.5 Flash-Lite matched 38 of 40 decisions after calibration on 60
+  other responses. [Study details](evals/README.md#mixed-blind-review-for-human-calibration)
 
 ## Local demo with Docker
 
@@ -55,7 +58,7 @@ Requires Python 3.11 or newer.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,anthropic]"     # or .[dev,openai] / .[dev,google]
-cp .env.example .env                  # then set PAPERDESK_MODEL and your API key
+test -f .env || cp .env.example .env  # then set PAPERDESK_MODEL and your API key
 docker compose up -d --wait          # or leave DATABASE_URL empty for ephemeral storage
 uvicorn paperdesk.api.server:app --reload
 ```
@@ -68,6 +71,132 @@ Open http://127.0.0.1:8000 and try:
 
 Tickers in the fixture: `NVLX`, `HRBR`, `QNTA`, `GRNF`, `MDWY`.
 
+### Optional US market snapshots
+
+For local use with a [Twelve Data account](https://twelvedata.com/register),
+set these values in the git-ignored `.env` and restart the provider server.
+
+```dotenv
+PAPERDESK_MARKET_PROVIDER=twelvedata
+TWELVE_DATA_API_KEY=replace_me
+PAPERDESK_QUOTE_CACHE_SECONDS=60
+```
+
+Start a new chat and ask "Quote AAPL". The watchlist shows snapshots from
+the current conversation. Opening the page consumes no market credits.
+The MCP server caches successful USD quotes for one to five letter US symbols
+in memory per process. Approved paper orders use the latest available
+snapshot, including outside trading hours. Prices can change between a
+proposal and approval. Unavailable quotes block fills. Synthetic filing excerpts stay in fixture mode.
+
+Use `PAPERDESK_MARKET_PROVIDER=synthetic` to switch back. The Docker demo,
+tests and frozen evaluations stay synthetic. Check your data license before
+displaying quotes publicly or sharing them with external services. Model
+calls can include market results. Paperdesk traces omit tool payloads.
+
+### SEC EDGAR filings
+
+In Twelve Data mode, add `SEC_USER_AGENT="Paperdesk Your Name your-email@example.com"`
+to your local `.env`. Replace the name and placeholder with your own contact
+details and restart the server. The tool sends this header to the SEC. No SEC
+key is required. See [SEC access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data).
+
+Ask "What risks does AAPL disclose in its latest 10-K?" or "Search MSFT's
+latest 10-Q for cloud revenue." Expand the filing search in chat to open the
+original document. This keyword search returns up to five excerpts from the
+latest matching form in recent submissions, defaulting to 10-K. It can miss
+tables, amended filings and synonyms. Verify figures in the source document.
+The MCP process caches the ticker directory and filing text for one day,
+recent submissions for 15 minutes, and spaces requests 250 ms apart. For
+multi-worker deployments, coordinate the SEC request limit across processes.
+
+### Budgeted chat
+
+Set `PAPERDESK_MODEL` to an installed LangChain chat model, configure its API key
+and enable both USD limits in [.env.example](.env.example). Supply flat text
+prices as JSON keyed by the exact model ID. Each pair is input then output
+USD per million tokens. Replace the example IDs and prices with verified values.
+
+```dotenv
+PAPERDESK_MODEL=openai:example
+PAPERDESK_PRICES_USD_PER_MILLION='{"openai:example":[0.25,2.00],"anthropic:example":[1,5]}'
+```
+
+Custom rates override the built-in [Google text rates](https://aistudio.google.com/docs/pricing)
+for Gemini 3.6 Flash and 3.8 Flash. Restart after changes. The provider must
+support tool calling. For providers other than Google GenAI, verify that the
+integration honors `max_tokens` and `max_retries=0` before relying on estimates.
+Tiered pricing and separate provider fees are outside this calculation.
+
+Use the example `DATABASE_URL` for the default local Compose database.
+If the offline Docker demo is already on port 8000, run the provider app separately
+with `uvicorn paperdesk.api.server:app --port 8001`. LangSmith receives
+step metadata when enabled.
+
+With either USD limit present, startup requires both limits, Postgres and
+pricing for the selected model. With both USD limits omitted, provider chat runs without a spend cap.
+Setting either to zero blocks model calls. The daily budget is shared across
+workers using the same database and resets at midnight UTC. Each user message
+has a separate request budget covering retries, tool follow-ups and resumes.
+Tool calls are limited per user message and turns per conversation.
+
+Before each attempt, Paperdesk estimates input tokens from serialized UTF-8
+bytes plus framing overhead and reserves the full output allowance at the selected rates.
+The `paperdesk_usage` table records reported tokens, latency and estimated cost
+in billionths of a dollar (`charge_nano`). Missing usage leaves the reservation
+in place. Check pricing when changing models or rates. This local estimate
+can differ from provider billing. The mixed calibration workflow uses the same ledger.
+LangSmith, the legacy judge and other API clients are outside that ledger. The Compose demo still uses the offline model.
+
+## Try a multi-turn conversation
+
+In a new demo chat ask “Quote NVLX”, then “What was its trading range?”.
+Switch with “Quote HRBR”, then ask “Buy it”. Answer “2 shares please”
+to see the approval gate or “Cancel” to discard the unfinished order.
+Once approval is showing, use the approval buttons to decide.
+
+The graph checkpoints the current ticker, ordered ticker history, last intent,
+older conversation summary and any incomplete order. Only explicit, resolved
+orders can reach approval. Multiple possible tickers require clarification.
+Use uppercase symbols or a dollar prefix for public stocks and whole numbers
+for quantities. The parser accepts a limited set of direct trade instructions.
+Unrelated questions clear unfinished trades. A new chat starts with no trade
+draft. Use Postgres for persistence across restarts.
+
+## Local semantic memory
+
+The Docker web build includes a pinned MiniLM model and Compose uses
+Postgres 17 with pgvector. For a native Python server, install project
+dependencies and run the following from the repository root before starting it.
+
+```bash
+docker compose up -d --wait postgres
+python -m paperdesk.agent.embeddings
+```
+
+The setup command verifies the SHA-256 digests of the tokenizer and ONNX
+weights. The local CPU encoder uses masked mean pooling and normalized
+384-dimensional vectors. Embedding inference needs no network or model key.
+Selected memories are included in the configured chat model's prompt.
+
+Set `PAPERDESK_SEMANTIC_MEMORY=1` to require the local model with Postgres,
+`0` to disable it, or leave the default `auto` to use it when installed.
+The app's database role must have permission to install the vector extension
+or an administrator must first run `CREATE EXTENSION IF NOT EXISTS vector`.
+LangGraph maintains a cosine HNSW index. The graph includes up to three
+matching records scoped to the browser profile, alongside recent messages.
+Set `PAPERDESK_MEMORY_THRESHOLD` between 0 and 1 (default 0.30). Higher
+values filter out weaker matches.
+
+Try “I prefer renewable energy companies.” Start a new chat and ask
+“Which clean power firms do I like?” Direct statements like “Avoid highly
+leveraged companies” and “I researched semiconductor demand” are saved as
+risk preferences and research history. Use **Memory** to add, edit or remove
+records. Normalized duplicates merge. Prior session summaries are indexed
+on first use per profile. Deleting a summary excludes that thread from future
+summary indexing. Chat history and durable checkpoints remain intact.
+Preferences are advisory. The broker enforces structured trading rules independently.
+
 ## Try cross-session memory
 
 1. Send **Never trade QNTA** as a standalone message. Open **Memory** to check the block.
@@ -77,9 +206,37 @@ Tickers in the fixture: `NVLX`, `HRBR`, `QNTA`, `GRNF`, `MDWY`.
    the approval card, then approve or reject. Only approval can trigger a fill.
 
 The parser also accepts “Do not trade NVLX” and “Don't trade HRBR”.
-Only explicit ticker blocks are enforced. Other preferences in chat may appear
-in summaries but have no enforcement guarantee. Removing a block leaves old
-messages in history. Chat history shows the ten most recently completed chats.
+## Trading rules
+
+Send each command as its own chat message. Check **Memory** to see which rules
+were saved. Send another value to replace a limit or remove it in the panel.
+Removing a rule leaves previous chats in history.
+
+| Example | Enforced behavior |
+| --- | --- |
+| Never trade NVLX. | Blocks both buys and sells. Ticker blocks accumulate. |
+| Never spend more than $500 per trade. | Caps the value of each buy. |
+| Keep at least $10,000 in cash. | Rejects buys that would leave less cash. |
+| Do not buy more than 10 shares per order. | Caps shares on each buy. |
+| Do not trade technology companies. | Blocks buys and sells of technology stocks. |
+| Limit me to five trades per day. | Counts successful buys and sells across chats, resetting at midnight UTC. |
+
+The parser recognizes these standalone forms, including numeric counts and
+number words from zero through ten. It does not infer rules from research,
+summaries or model output. The technology rule covers both semiconductor and
+enterprise software fixtures. With that rule active, a missing or unrecognized
+sector also blocks the order. Public quotes may lack sector information.
+
+A private MCP preview checks each proposed order against current rules, quotes,
+cash and positions before approval. It reserves no funds or daily slots.
+On approval, PostgreSQL locks the account row and takes the same profile
+transaction lock used by rule edits. The broker rereads the structured rules,
+checks the current quote, today's fills, cash and holdings, then saves the
+simulated fill and balances in that transaction. An order can therefore fail
+after approval. Replaying a filled order ID returns the original receipt.
+Use PostgreSQL for these guarantees. The temporary in-memory demo passes a
+snapshot of the rules to the broker and cannot serialize concurrent rule edits
+across processes.
 
 An HTTP-only browser cookie identifies the profile. Clearing cookies loses
 access to the profile. Choose New chat if an old thread is inaccessible.
@@ -132,7 +289,7 @@ browser ──POST /api/chat──▶ FastAPI ──▶ LangGraph graph ──MC
 | `src/paperdesk/agent/stream.py` | Turns a graph run into token and tool events |
 | `src/paperdesk/agent/prompts.py` | The system prompt |
 | `src/paperdesk/tools/server.py` | The MCP server and its three tools |
-| `src/paperdesk/tools/market.py`, `broker.py` | Tool logic: fixture lookups and the simulated account |
+| `src/paperdesk/tools/market.py`, `broker.py` | Quote routing, frozen filings and the simulated account |
 | `src/paperdesk/api/server.py` | The streaming endpoint and the chat page |
 | `src/paperdesk/agent/memory.py` | Ticker restrictions, recent sessions and context selection |
 | `frontend/app.jsx` | React chat, streaming events, watchlist and approval controls |
@@ -151,11 +308,11 @@ browser ──POST /api/chat──▶ FastAPI ──▶ LangGraph graph ──MC
   the pending calls. The graph checks restrictions before asking and again
   before execution. A stable order ID prevents a retried fill from trading twice.
 - The model gets the latest four turns intact. Older context is condensed to
-  excerpts from up to three earlier question/answer pairs. Up to three recent
-  sessions contribute similar summaries. Checkpoints retain the transcript.
-- LangGraph Store keeps summaries and ticker blocks separate from checkpoints.
-  Retrieval uses recency and exact ticker matching. It needs no embedding key
-  or vector index. Without `DATABASE_URL`, storage and the broker reset on restart.
+  excerpts from up to three earlier question/answer pairs. Checkpoints retain
+  the transcript. With semantic memory disabled, three recent chat summaries
+  provide fallback context.
+- LangGraph Store keeps vector memories and structured trading restrictions
+  separate. Without `DATABASE_URL`, storage and the broker reset on restart.
 - Compose creates `paperdesk_test` only on first initialization of a new volume.
   For an older volume, provide a separate test database explicitly.
 
@@ -170,5 +327,25 @@ npm run build --prefix frontend
 
 ## Tracing
 
-Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env`. Every run is
-then traced in LangSmith with no code changes.
+For local API requests set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY` and
+`LANGSMITH_PROJECT` in your ignored `.env` and restart the server. The stream
+returns an `X-Run-ID` header. In LangSmith find the run by ID, or use hashed
+thread and session metadata to connect initial requests, approvals and resumes.
+These hashes are pseudonymous. Trace exports contain step names, model and
+prompt versions, elapsed time, failure categories, and available usage and
+cost estimates. The app disables automatic payload tracing on the streaming
+path. Messages, tool arguments and results, cookies and exception bodies
+are excluded. Keep any direct SDK calls outside the app separately protected.
+
+Model latency in budgeted mode excludes the database transaction. The
+reservation is an upper estimate. Provider-reported token counts are used for
+estimated cost when available. Missing usage can leave a reservation in the
+ledger. Root totals sum reported usage only. Demo runs incur no model fees.
+
+Open `evals/out/demo/traces.html` after a demo run, or `evals/out/traces.html`
+after offline replay. Failures appear first. Each case links to a step timeline
+and has a matching JSON file in `traces/`. In GitHub Actions, download the
+frozen-eval-results artifact. Frozen evaluations do not upload by default.
+To send redacted synthetic evaluation metadata to your configured project, set
+`PAPERDESK_EVAL_TRACING=1` for that command. The local timeline then includes
+private LangSmith links. Earlier runs without instrumentation have no links.

@@ -7,6 +7,9 @@ import {
   NotebookPen,
   BookmarkPlus,
   History,
+  Pencil,
+  Trash2,
+  Plus,
 } from "lucide-react";
 
 export async function request(path, options) {
@@ -15,6 +18,82 @@ export async function request(path, options) {
   if (!res.ok)
     throw Error(typeof data.detail === "string" ? data.detail : "Request failed. Please try again.");
   return data;
+}
+
+const categories = {
+  preference: "Preference",
+  risk: "Risk preference",
+  research: "Research history",
+  summary: "Conversation summary",
+};
+
+function SavedMemories({ items, pending, perform, refresh }) {
+  const [draft, setDraft] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const save = () => perform(async () => {
+    await request("/api/memory/items" + (draft.id ? "/" + draft.id : ""), {
+      method: draft.id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category: draft.category, text: draft.text.trim() }),
+    });
+    setDraft(null);
+    await refresh();
+  });
+  return (
+    <section className="saved-memories">
+      <h3>Saved memories
+        <button disabled={pending || !!draft} onClick={() => {
+          setDeleting(null);
+          setDraft({ category: "preference", text: "" });
+        }}><Plus size={15} /> Add</button>
+      </h3>
+      <p>Related memories can inform new chats. Trading rules are enforced separately.
+        Editing or deleting a memory leaves the original chat in History.</p>
+      {draft && (
+        <article className="memory-editor">
+          <select aria-label="Memory type" disabled={pending || draft.category === "summary"}
+            value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}>
+            {Object.entries(categories).map(([key, label]) =>
+              <option key={key} value={key} disabled={key === "summary"}>{label}</option>)}
+          </select>
+          <textarea aria-label="Memory text" autoFocus disabled={pending} maxLength={1000}
+            placeholder="I prefer renewable energy companies."
+            value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })} />
+          <div>
+            <button disabled={pending} onClick={() => setDraft(null)}>Cancel</button>
+            <button className="primary" disabled={pending || !draft.text.trim()} onClick={save}>Save</button>
+          </div>
+        </article>
+      )}
+      {!items.length && !draft && <article>No saved memories yet.</article>}
+      {items.map(item => (
+        <article key={item.id}>
+          <small>{categories[item.category]}</small>
+          <div className="memory-body">{item.text}</div>
+          {deleting === item.id ? (
+            <div>
+              <button disabled={pending} onClick={() => setDeleting(null)}>Keep</button>
+              <button className="forget" disabled={pending} onClick={() => perform(async () => {
+                await request("/api/memory/items/" + item.id, { method: "DELETE" });
+                setDeleting(null);
+                await refresh();
+              })}>Confirm deletion</button>
+            </div>
+          ) : (
+            <div>
+              <button disabled={pending || !!draft} onClick={() => {
+                setDeleting(null);
+                setDraft(item);
+              }}><Pencil size={14} /> Edit</button>
+              <button disabled={pending || !!draft} onClick={() => setDeleting(item.id)}>
+                <Trash2 size={14} /> Delete
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
+    </section>
+  );
 }
 
 export function Panel({ name, close, thread, onThread }) {
@@ -119,6 +198,29 @@ export function Panel({ name, close, thread, onThread }) {
                 </button>
               </div>
             ))}
+            <h3>Trading rules</h3>
+            <p>Send a rule in chat to set or replace it. Try “Never spend more than $500 per trade”
+              or “Limit me to five trades per day”.</p>
+            {data && !data.constraints && <article>No additional limits</article>}
+            {Object.entries(data?.constraints || {}).filter(([key]) => key !== "blocked_tickers").map(([key, value]) => (
+              <div className="restriction" key={key}>
+                {{
+                  max_order_value: `Maximum per buy · $${value}`,
+                  minimum_cash_reserve: `Cash reserve · $${value}`,
+                  max_order_quantity: `Shares per buy · ${value}`,
+                  daily_trade_limit: `Trades per UTC day · ${value}`,
+                  blocked_sector: `Blocked sector · ${value}`,
+                }[key]}
+                <button disabled={pending} aria-label={`Remove ${key.replaceAll("_", " ")}`}
+                  onClick={() => perform(async () => {
+                    await request("/api/memory/constraints/" + key, { method: "DELETE" });
+                    await refresh();
+                  })}>Remove</button>
+              </div>
+            ))}
+            {data?.memories ? (
+              <SavedMemories items={data.memories} pending={pending} perform={perform} refresh={refresh} />
+            ) : data && <>
             <h3>Recent context</h3>
             <p>Up to three recent chat summaries are included in your assistant’s context.</p>
             {data?.sessions
@@ -127,6 +229,7 @@ export function Panel({ name, close, thread, onThread }) {
               .map((s) => (
                 <article key={s.thread_id}>{s.summary}</article>
               ))}
+            </>}
           </>
         )}
         {name === "history" && (

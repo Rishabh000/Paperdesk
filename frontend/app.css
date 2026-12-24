@@ -598,7 +598,34 @@ footer svg {
   gap: 14px;
   max-width: 100%;
 }
+.assistant > div {
+  min-width: 0;
+  white-space: normal;
+}
+.assistant :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+}
+.assistant > div > * + * {
+  margin-top: 10px;
+}
+.assistant :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.assistant li::marker {
+  color: var(--purple);
+}
+.assistant li + li {
+  margin-top: 4px;
+}
+.assistant :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.08em;
+}
+.assistant p > em:only-child {
+  color: var(--muted);
+  font-size: 0.92em;
+}
 .assistant img {
+  flex-shrink: 0;
   width: 27px;
   height: 26px;
 }
@@ -1031,3 +1058,29 @@ dialog::backdrop,
     transition: none !important;
   }
 }
+
+.saved-memories h3, .saved-memories article > div:last-child {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.saved-memories h3 { justify-content: space-between; }
+.saved-memories button { color: var(--purple); font-size: 13px; gap: 6px; }
+.saved-memories button:hover { color: var(--ink); }
+.saved-memories button.primary { color: white; }
+.saved-memories button.forget { color: #ff9aa8; }
+.saved-memories small { color: var(--purple); font-weight: 600; }
+.memory-body { margin: 8px 0 14px; }
+.memory-editor { position: sticky; top: 8px; z-index: 1; }
+.memory-editor select, .memory-editor textarea {
+  border-radius: 8px;
+  border: 1px solid #454760;
+  background: var(--bg);
+  color: inherit;
+  width: 100%;
+  padding: 9px;
+  font: inherit;
+}
+.memory-editor textarea { min-height: 105px; margin: 10px 0; resize: vertical; }
+.memory-editor textarea:focus { outline: 1px solid var(--purple); }

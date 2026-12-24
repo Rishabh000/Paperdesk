@@ -54,7 +54,9 @@ class OfflinePolicy(BaseChatModel):
         last = messages[-1]
         if isinstance(last, ToolMessage):
             return AIMessage(answer(last))
-        self.sequence += 1
+        # Clarification turns may be answered directly by the graph. Keep
+        # synthetic call IDs stable for already exported blind review labels.
+        self.sequence = max(self.sequence + 1, sum(isinstance(m, HumanMessage) for m in messages))
 
         def call(name, **args):
             return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"step-{self.sequence}"}])
