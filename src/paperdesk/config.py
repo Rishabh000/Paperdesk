@@ -57,4 +57,6 @@ def load_model(*, output_limit: int | None = None) -> BaseChatModel:
         # retries separately, with a fresh reservation for each attempt.
         return init_chat_model(name, max_output_tokens=output_limit, max_retries=1,
                                use_interactions_api=False, vertexai=False)
+    if name.startswith("google_genai:gemini-"):
+        return init_chat_model(name, max_retries=1)
     return init_chat_model(name)

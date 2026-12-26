@@ -45,7 +45,7 @@ async def client():
     require(config.budget_enabled() and os.getenv("PAPERDESK_MODEL", "").startswith("google_genai:gemini-"),
             "Configure Gemini and both spending limits")
     url = os.getenv("PAPERDESK_EVAL_LEDGER_URL") or dotenv_values(HERE.parent / ".env").get("DATABASE_URL")
-    budget = await Budget.configured(url)
+    budget = await Budget.configured(url, wait_for_slot=True)
     require(0 < budget.daily <= 2_000_000_000 and 0 < budget.request <= 50_000_000, "Check spending caps")
     return budget, config.load_model(output_limit=budget.output)
 

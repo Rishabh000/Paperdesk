@@ -12,12 +12,12 @@ def failed_step(runs, error):
         if span.get("failure") and span["failure"] != "restriction":
             return span["name"], span["failure"]
     detail = str(error)
+    if detail.startswith(("missing ", "unsupported ")):
+        return "Generate response", "answer_check"
     if "approval" in detail:
         return "Approval interrupt", "approval_mismatch"
     if detail.startswith("expected "):
         return "Invoke LLM", "tool_selection"
-    if detail.startswith("missing "):
-        return "Generate response", "answer_check"
     if "restriction" in detail or "session" in detail:
         return "Retrieve memory", "memory_check"
     return "Evaluation check", last.get("failure", monitor.category(error))

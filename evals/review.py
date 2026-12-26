@@ -62,7 +62,13 @@ async def judge(rows, model, path):
     from langchain.chat_models import init_chat_model
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    client = init_chat_model(model, temperature=0, max_retries=0)
+    import os
+    from dotenv import dotenv_values
+    from paperdesk.agent.rate import admit_unbudgeted, gemini_rpm
+
+    rpm = gemini_rpm(model)
+    url = os.getenv("PAPERDESK_EVAL_LEDGER_URL") or dotenv_values(HERE.parent / ".env").get("DATABASE_URL")
+    client = init_chat_model(model, temperature=0, max_retries=1 if rpm else 0)
     result = {"model": model, "prompt": digest(JUDGE), "scores": {}}
     if path.exists():
         result = json.loads(path.read_text())
@@ -71,6 +77,8 @@ async def judge(rows, model, path):
     for row in rows:
         if row["id"] in result["scores"]:
             continue
+        if rpm:
+            await admit_unbudgeted(url, rpm, wait=True)
         response = await client.ainvoke([SystemMessage(JUDGE), HumanMessage(json.dumps(row["conversation"]))])
         score = json.loads(response.text)["score"]
         require(type(score) is int and 0 <= score <= 100, "invalid judge score")

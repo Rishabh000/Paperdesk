@@ -19,6 +19,7 @@ from langgraph.store.memory import InMemoryStore
 from paperdesk import config
 from paperdesk.agent.budget import Budget
 from paperdesk.agent.graph import build_graph
+from paperdesk.agent.rate import gemini_rpm
 from paperdesk.tools import edgar, market
 
 log = logging.getLogger(__name__)
@@ -92,6 +93,9 @@ async def open_agent(
 
     database_url = database_url or config.database_url()
     budget = await Budget.configured(database_url) if model is None and config.budget_enabled() else None
+    rpm = None
+    if model is None and not budget and os.getenv("PAPERDESK_DEMO") != "1":
+        rpm = gemini_rpm(os.getenv("PAPERDESK_MODEL", "").strip())
     async with (
         MCPAdapter(tool_server_transport(database_url)) as adapter,
         open_storage(database_url) as (checkpointer, store),
@@ -105,6 +109,7 @@ async def open_agent(
             checkpointer,
             store=store,
             budget=budget,
+            unbudgeted_rate=(database_url, rpm) if rpm else None,
             model_timeout=model_timeout,
             tool_timeout=tool_timeout,
         )

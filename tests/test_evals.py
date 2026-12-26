@@ -79,3 +79,12 @@ def test_eval_cli_modes():
     assert offline.returncode == 0 and "--mode {offline,demo}" in offline.stdout
     invalid = subprocess.run([*command, "demo", "--update-baseline"], capture_output=True, text=True)
     assert invalid.returncode == 2 and "requires --mode offline" in invalid.stderr
+
+
+def test_quote_evidence_checks_extra_claims():
+    from evals.run import check_quote_evidence
+    quote = json.loads(TAPE.read_text())["quote:HRBR"]
+    check_quote_evidence("HRBR $38.12 (-0.28 USD, -0.73%). Range $37.85–38.66.", quote)
+    for extra in ("Range $38.56–38.66", "Market closed", "closing at $38.12"):
+        with pytest.raises(ValueError, match="unsupported"):
+            check_quote_evidence("HRBR $38.12. " + extra, quote)

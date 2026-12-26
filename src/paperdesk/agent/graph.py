@@ -40,7 +40,7 @@ from langgraph.types import RetryPolicy, interrupt
 from typing_extensions import NotRequired, TypedDict
 
 from paperdesk.tools import constraints
-from paperdesk.agent import conversation, memory, monitor
+from paperdesk.agent import conversation, memory, monitor, rate
 from paperdesk.agent.budget import Budget, LimitReached
 from paperdesk.agent.prompts import SYSTEM_PROMPT
 from paperdesk.config import MODEL_TIMEOUT, TOOL_TIMEOUT
@@ -210,6 +210,7 @@ def build_graph(
     *,
     store: BaseStore | None = None,
     budget: Budget | None = None,
+    unbudgeted_rate: tuple[str | None, int] | None = None,
     model_timeout: float = MODEL_TIMEOUT,
     tool_timeout: float = TOOL_TIMEOUT,
 ) -> CompiledStateGraph:
@@ -220,6 +221,13 @@ def build_graph(
     preview = tools_by_name.pop("preview_paper_trade", None)
     schemas = [model_facing_schema(tool) for tool in tools_by_name.values()]
     model_with_tools = model.bind_tools(schemas)
+    # Only constrain the first call of a resolved request. A trade tool call
+    # is a proposal. The graph still validates it and requires human approval.
+    directed = {}
+    if getattr(model, "_llm_type", "") == "chat-google-generative-ai":
+        for name in ("get_quote", "search_filings", TRADE_TOOL):
+            if name in tools_by_name:
+                directed[name] = model.bind_tools(schemas, tool_choice=name)
 
     if store is None:
         store = InMemoryStore()
@@ -248,13 +256,22 @@ def build_graph(
         thread = config.get("configurable", {}).get("thread_id", "")
         profile = state.get("profile", "")
         messages = state["messages"]
-        update, clarification = {}, None
+        update, clarification, keyword = {}, None, None
         if isinstance(messages[-1], HumanMessage):
             text = messages[-1].text
             rule = constraints.parse(text)
-            if profile and rule and rule[0] != "blocked_tickers":
+            if profile and rule:
                 update = {"requested_orders": [], "pending_trade": None, "missing_arguments": [], "last_intent": "constraint"}
-                clarification = f"Saved trading rule for this profile. {text.strip()}"
+                # Rule writes happen before streaming. Confirm only the stored
+                # value, never a model's interpretation of a policy change.
+                saved = await memory.policy(store, profile)
+                key, value = rule
+                if key == "blocked_tickers" and value in saved["blocked_tickers"]:
+                    clarification = f"{value} blocked."
+                elif saved.get(key) == value:
+                    clarification = f"Saved trading rule for this profile. {text.strip()}"
+                else:
+                    clarification = "Could not verify this trading rule. Check the Memory panel."
             else:
                 update, clarification = conversation.resolve(state, text)
         current = {**state, **update}
@@ -267,20 +284,37 @@ def build_graph(
         try:
             if clarification:
                 with monitor.step("Generate response") as span:
-                    span["status"] = "clarification_or_cancel"
+                    span["status"] = "rule_confirmation" if current.get("last_intent") == "constraint" else "clarification_or_cancel"
                     response = AIMessage(clarification)
             else:
                 name = "Generate response" if isinstance(messages[-1], ToolMessage) else "Invoke LLM"
+                client = model_with_tools
+                if isinstance(messages[-1], HumanMessage):
+                    keyword = conversation.filing_keyword(current, messages[-1].text)
+                    if keyword:
+                        client = directed.get("search_filings", client)
+                    elif conversation.needs_quote(current, messages[-1].text):
+                        client = directed.get("get_quote", client)
+                    elif len(orders) == 1 and current.get("last_intent") == "trade":
+                        client = directed.get(TRADE_TOOL, client)
                 with monitor.step(name, "llm") as span:
                     monitor.model_info(span, model, budget)
                     if budget is None:
-                        response = await model_with_tools.ainvoke(prompt)
+                        if unbudgeted_rate:
+                            await rate.admit_unbudgeted(*unbudgeted_rate)
+                        response = await client.ainvoke(prompt)
                     else:
-                        response = await budget.invoke(model_with_tools, prompt, schemas, messages, span=span)
+                        response = await budget.invoke(client, prompt, schemas, messages, span=span)
                     monitor.usage(span, response, budget)
                     span["tool_count"] = len(response.tool_calls)
         except LimitReached as exc:
+            if monitor.CASE.get():
+                raise  # Let paid evaluation pause instead of grading a budget error as an answer.
             response = AIMessage(str(exc))
+
+        if keyword and len(response.tool_calls) == 1 and response.tool_calls[0]["name"] == "search_filings":
+            # Preserve a literal keyword search rather than guessing an issuer.
+            response.tool_calls[0]["args"] = {"query": keyword}
 
         # Check the model's proposed arguments against explicit user instructions
         # before emitting tool_start or entering the approval interrupt.

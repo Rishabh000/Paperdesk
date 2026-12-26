@@ -159,17 +159,63 @@ counts. Keep this split fixed and avoid tuning on held-out results. The
 sample contains repeated templates and constructed errors, so report
 agreement as specific to this review set. Live task success remains unmeasured.
 
-## Five-case Gemini check (paid, local only)
+## Gemini evaluation with frozen tools
 
-Run `python -m evals.gemini --allow-paid` only with a configured Gemini
-provider and budget ledger. It runs one case each for daily change, symbol
-switching, clarification, filing risk and summarized history. The same
-HTTP checks and frozen tool responses apply. Each case stops on its first
-failed turn. Results are saved after each scenario to a timestamped directory
-under `evals/out/gemini/` and never used to update the offline baseline.
-Model requests use the shared chat spending ledger from the local `.env`
-or `PAPERDESK_EVAL_LEDGER_URL`. Both spend limits are mandatory. Approval
-decisions use only the in-memory replay broker. Tracing is disabled.
+This is an opt-in paid workflow. It sends synthetic questions and recorded
+tool results to Gemini through the chat graph. Each case starts a fresh
+session with a replay broker. No live quotes or real account data are used.
+The default covers all 75 cases. Use `--sample` for the original five.
 
-Provider failures, tool replay mismatches and answer formatting can all
-fail a case. Report them separately from reasoning errors.
+```bash
+python -m evals.gemini --allow-paid --sample
+python -m evals.gemini --allow-paid
+```
+
+Choose one command. Both require a configured Google GenAI model, pricing,
+and the chat budget ledger from the local `.env` or
+`PAPERDESK_EVAL_LEDGER_URL`. Limits must be at most 10 RPM, $0.05 per
+request and $2 daily. Retries, tool follow-ups and chat use the same limits.
+A full run at 10 RPM can take over half an hour.
+
+### Resume a run
+
+Set `RUN` to the directory printed at startup, including its timestamp.
+Resume uses the stored case list. Completed cases are skipped, including
+failures. Add `--retry-failed` after diagnosing a failure to rerun only
+failed and pending cases. Each command below opts into paid requests.
+
+```bash
+RUN=evals/out/gemini/REPLACE_WITH_TIMESTAMP
+python -m evals.gemini --allow-paid --resume "$RUN"
+python -m evals.gemini --allow-paid --resume "$RUN" --retry-failed
+```
+
+The runner saves results atomically after each case. If interrupted,
+only the unfinished case restarts from its first turn. Daily budget
+exhaustion pauses the run until midnight UTC. The Gemini daily request cap
+also pauses the run and resets at midnight Pacific time. Use
+the same database to retain cost accounting. A file lock prevents two
+processes from resuming the same directory at once. Changes to the
+model ID, scenario definitions or frozen tape require a fresh run.
+Older five-case files without a run ID cannot be resumed.
+
+### Interpret the results
+
+- `results.json` holds transcripts, prompt versions, prior failed attempts,
+  per-case costs and current results. Each case stops at the first failed turn.
+- `report.md` summarizes progress, token usage, estimated cost and retained
+  reservations, including retries and interrupted work. Ledger estimates
+  may differ from provider invoices.
+- `traces.html` links to the latest trace for each completed case.
+  Remote trace uploads are off by default. Previous failed traces are
+  archived before retrying.
+
+Quote turns require a fresh tool call. The evaluator checks decimal figures
+against the frozen snapshot and flags unsupported market status claims.
+These supplement the required ticker and price checks. They cannot establish
+that every fact was used in the right context.
+
+Report first-pass results separately from results after targeted fixes.
+Provider errors, tool replay mismatches and answer formatting can all
+fail a case. Only a fresh run of all 75 measures a single revised agent
+across the full suite. Paid results never replace the offline CI baseline.

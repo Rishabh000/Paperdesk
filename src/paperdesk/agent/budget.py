@@ -1,4 +1,5 @@
 """Reserve estimated text model cost in Postgres before each attempt."""
+import asyncio
 import json
 import os
 import time
@@ -11,6 +12,8 @@ import psycopg
 from langchain_core.messages import AIMessage, HumanMessage
 
 from paperdesk.agent.pricing import Pricing, pricing_for
+from paperdesk.agent import rate
+from paperdesk.agent.rate import LimitReached as LimitReached
 
 NANOS = 1_000_000_000
 SCHEMA = """
@@ -27,10 +30,6 @@ CREATE TABLE IF NOT EXISTS paperdesk_usage (
 CREATE INDEX IF NOT EXISTS paperdesk_usage_started ON paperdesk_usage(started);
 CREATE INDEX IF NOT EXISTS paperdesk_usage_request ON paperdesk_usage(request_id);
 """
-
-
-class LimitReached(Exception):
-    pass
 
 
 def dollars(key):
@@ -53,24 +52,37 @@ class Budget:
     turns: int
     inputs: int
     pricing: Pricing
+    wait_for_slot: bool = False
+    request_prefix: str = ""
 
     @classmethod
-    async def configured(cls, url):
+    async def configured(cls, url, *, wait_for_slot=False):
         if not url:
             raise ValueError("Set DATABASE_URL to enable persistent spending limits.")
         pricing = pricing_for(os.getenv("PAPERDESK_MODEL", "").strip())
+        rpm = rate.gemini_rpm(pricing.model)
         limits = cls(url, dollars("PAPERDESK_DAILY_BUDGET_USD"), dollars("PAPERDESK_REQUEST_BUDGET_USD"),
                      int(os.getenv("PAPERDESK_MAX_OUTPUT_TOKENS", "1000")),
                      int(os.getenv("PAPERDESK_MAX_TOOL_CALLS", "5")),
                      int(os.getenv("PAPERDESK_MAX_TURNS", "20")),
-                     int(os.getenv("PAPERDESK_MAX_INPUT_TOKENS", "20000")), pricing)
+                     int(os.getenv("PAPERDESK_MAX_INPUT_TOKENS", "20000")), pricing, wait_for_slot)
         if min(limits.output, limits.turns, limits.inputs) < 1 or limits.tools < 0:
             raise ValueError("Invalid Paperdesk token, tool or turn limit")
         async with await psycopg.AsyncConnection.connect(url) as conn:
-            await conn.execute(SCHEMA)
+            await conn.execute(SCHEMA + (rate.SCHEMA if rpm else ""))
         return limits
 
     async def reserve(self, request_id, estimate):
+        while True:
+            try:
+                return await self._reserve_once(request_id, estimate)
+            except rate.RateLimited as exc:
+                if not self.wait_for_slot:
+                    raise
+                # Release both locks and the connection before waiting.
+                await asyncio.sleep(exc.delay)
+
+    async def _reserve_once(self, request_id, estimate):
         attempt = uuid4()
         async with await psycopg.AsyncConnection.connect(self.url) as conn:
             # Serialize the check and insert across workers. Release before inference.
@@ -86,6 +98,8 @@ class Budget:
                 raise LimitReached("Request budget reached. Try a shorter question in a new chat.")
             if daily + estimate > self.daily:
                 raise LimitReached("Daily model budget reached. It resets at midnight UTC.")
+            if rpm := rate.gemini_rpm(self.pricing.model):
+                await rate.reserve_slot(conn, rpm)
             await conn.execute("""INSERT INTO paperdesk_usage(attempt, request_id, model, charge_nano)
                                   VALUES (%s,%s,%s,%s)""", (attempt, request_id, self.pricing.model, estimate))
         return attempt
@@ -103,7 +117,7 @@ class Budget:
             raise LimitReached("Input limit reached. Start a new chat with a shorter question.")
         day = datetime.now(timezone.utc).date()
         estimate = self.pricing.cost(size, self.output, day)
-        attempt = await self.reserve(messages[latest].id, estimate)
+        attempt = await self.reserve(self.request_prefix + messages[latest].id, estimate)
         if span is not None:
             span["reserved_usd"] = estimate / NANOS
         start = time.monotonic()

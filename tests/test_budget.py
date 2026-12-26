@@ -79,6 +79,8 @@ async def test_postgres_concurrent_reservations_and_settlement(monkeypatch):
     url = os.getenv("PAPERDESK_TEST_DATABASE_URL")
     if not url:
         pytest.skip("Requires test Postgres")
+    # Keep this spending-only test independent of previous runs in the rolling window.
+    monkeypatch.setattr("paperdesk.agent.rate.gemini_rpm", lambda model: None)
     monkeypatch.setenv("PAPERDESK_MODEL", MODEL)
     monkeypatch.setenv("PAPERDESK_REQUEST_BUDGET_USD", "0.05")
     monkeypatch.setenv("PAPERDESK_DAILY_BUDGET_USD", "2")
@@ -127,3 +129,115 @@ def test_provider_with_configured_prices(monkeypatch, provider):
 def test_custom_prices_override_defaults(monkeypatch):
     monkeypatch.setenv("PAPERDESK_PRICES_USD_PER_MILLION", '{"google_genai:gemini-3.6-flash":[1,2]}')
     assert pricing_for(MODEL).cost(10, 20, date.today()) == 50_000
+
+
+def test_flash_lite_pricing_and_rate(monkeypatch):
+    from paperdesk.agent.rate import gemini_rpm
+    name = "google_genai:gemini-3.5-flash-lite"
+    monkeypatch.delenv("PAPERDESK_GEMINI_RPM", raising=False)
+    monkeypatch.delenv("PAPERDESK_PRICES_USD_PER_MILLION", raising=False)
+    assert pricing_for(name).cost(1000, 1000, date.today()) == 2_800_000
+    assert gemini_rpm(name) == 10
+    assert gemini_rpm("openai:example") is None
+    monkeypatch.setenv("PAPERDESK_GEMINI_RPM", "0")
+    with pytest.raises(ValueError, match="positive"):
+        gemini_rpm(name)
+
+
+async def test_gemini_shared_rolling_window(monkeypatch):
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    from paperdesk.agent.rate import RateLimited, admit_unbudgeted
+    url = os.getenv("PAPERDESK_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Requires test Postgres")
+    monkeypatch.setenv("PAPERDESK_MODEL", "google_genai:gemini-3.5-flash-lite")
+    monkeypatch.setenv("PAPERDESK_REQUEST_BUDGET_USD", "0.05")
+    monkeypatch.setenv("PAPERDESK_DAILY_BUDGET_USD", "2")
+    monkeypatch.setenv("PAPERDESK_GEMINI_RPM", "10")
+    monkeypatch.delenv("PAPERDESK_GEMINI_USAGE_SNAPSHOT", raising=False)
+    monkeypatch.setenv("PAPERDESK_GEMINI_RPD", "12")
+    schema = "rpm_" + uuid4().hex
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+        await conn.execute(f"CREATE SCHEMA {schema}")
+        try:
+            await conn.execute(f"SET search_path TO {schema}")
+            isolated = make_conninfo(url, options=f"-c search_path={schema}")
+            chat = await Budget.configured(isolated)
+            monkeypatch.setenv("PAPERDESK_MODEL", MODEL)
+            other = await Budget.configured(isolated)
+            results = await asyncio.gather(*(
+                (chat if i % 2 else other).reserve(str(i), 1) for i in range(14)
+            ), return_exceptions=True)
+            assert sum(isinstance(r, RateLimited) for r in results) == 4
+            with pytest.raises(RateLimited, match="10 requests per minute"):
+                await admit_unbudgeted(isolated, 10)
+            fake = ScriptedChatModel(script=[])
+            user = HumanMessage("Hello", id="extra")
+            with pytest.raises(RateLimited):
+                await chat.invoke(fake, [user], [], [user])
+            assert not fake.calls
+            assert (await (await conn.execute("SELECT count(*),sum(charge_nano) FROM paperdesk_usage")).fetchone()) == (10, 10)
+            await conn.execute("""UPDATE paperdesk_gemini_requests SET started=clock_timestamp()-interval '61 seconds'
+                                  WHERE ctid=(SELECT ctid FROM paperdesk_gemini_requests LIMIT 1)""")
+            await chat.reserve("new", 1)
+            with pytest.raises(RateLimited):
+                await other.reserve("blocked", 1)
+            from paperdesk.agent.rate import DailyQuotaReached
+            # Eleven admissions already count today, even after the minute expires.
+            # Keep test timestamps inside today's window even just after midnight.
+            await conn.execute("UPDATE paperdesk_gemini_requests SET started=clock_timestamp()")
+            final = await asyncio.gather(*(admit_unbudgeted(isolated, 20) for _ in range(4)), return_exceptions=True)
+            assert sum(isinstance(r, DailyQuotaReached) for r in final) == 3
+            with pytest.raises(DailyQuotaReached):
+                await chat.reserve("blocked_daily", 1)
+            assert (await (await conn.execute("SELECT count(*) FROM paperdesk_usage")).fetchone()) == (11,)
+        finally:
+            await conn.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+async def test_local_gemini_window_waits_for_expiry(monkeypatch):
+    from collections import deque
+    from types import SimpleNamespace
+    from paperdesk.agent import rate
+    clock = [0]
+    async def sleep(delay):
+        clock[0] += delay
+    monkeypatch.setattr(rate, "_local", deque())
+    monkeypatch.setattr(rate, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(rate, "asyncio", SimpleNamespace(sleep=sleep))
+    await rate.admit_unbudgeted(None, 1)
+    clock[0] = 59
+    with pytest.raises(rate.RateLimited, match="Retry after 1s"):
+        await rate.admit_unbudgeted(None, 1)
+    await rate.admit_unbudgeted(None, 1, wait=True)
+    assert clock[0] == 60
+
+
+@pytest.mark.parametrize("stamp,reset", [
+    ("2026-12-26T04:12:18+00:00", "2026-12-26T08:00:00+00:00"),
+    ("2026-06-10T20:00:00+00:00", "2026-06-11T07:00:00+00:00"),
+])
+def test_gemini_snapshot_expires_at_pacific_midnight(monkeypatch, stamp, reset):
+    from datetime import datetime, timedelta
+    from paperdesk.agent.rate import daily_window
+    monkeypatch.setenv("PAPERDESK_GEMINI_RPD", "499")
+    monkeypatch.setenv("PAPERDESK_GEMINI_USAGE_SNAPSHOT", stamp + ",445")
+    boundary = datetime.fromisoformat(reset)
+    assert daily_window(boundary - timedelta(seconds=1)) == (499, datetime.fromisoformat(stamp), 445)
+    assert daily_window(boundary) == (499, boundary, 0)
+
+
+async def test_54_remaining_then_stop_without_wait(monkeypatch):
+    from collections import deque
+    from datetime import datetime, timezone
+    from paperdesk.agent import rate
+    monkeypatch.setenv("PAPERDESK_GEMINI_USAGE_SNAPSHOT", datetime.now(timezone.utc).isoformat() + ",445")
+    monkeypatch.setenv("PAPERDESK_GEMINI_RPD", "499")
+    monkeypatch.setattr(rate, "_local", deque())
+    monkeypatch.setattr(rate, "_local_day", deque())
+    for _ in range(54):
+        await rate.admit_unbudgeted(None, 100)
+    with pytest.raises(rate.DailyQuotaReached, match="499"):
+        await rate.admit_unbudgeted(None, 100, wait=True)
+    assert len(rate._local_day) == 54

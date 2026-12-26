@@ -123,7 +123,7 @@ PAPERDESK_PRICES_USD_PER_MILLION='{"openai:example":[0.25,2.00],"anthropic:examp
 ```
 
 Custom rates override the built-in [Google text rates](https://aistudio.google.com/docs/pricing)
-for Gemini 3.6 Flash and 3.8 Flash. Restart after changes. The provider must
+for Gemini 3.5 Flash-Lite, 3.6 Flash and 3.8 Flash. Restart after changes. The provider must
 support tool calling. For providers other than Google GenAI, verify that the
 integration honors `max_tokens` and `max_retries=0` before relying on estimates.
 Tiered pricing and separate provider fees are outside this calculation.
@@ -139,6 +139,21 @@ Setting either to zero blocks model calls. The daily budget is shared across
 workers using the same database and resets at midnight UTC. Each user message
 has a separate request budget covering retries, tool follow-ups and resumes.
 Tool calls are limited per user message and turns per conversation.
+
+`PAPERDESK_GEMINI_RPM=10` allows ten Gemini inference attempts per rolling
+60 seconds across profiles and workers sharing the database. Retries and
+follow-up generations after tools each count. Chat returns a retry time when
+full, while batch evaluations and judges wait for a slot within their timeouts.
+Rejected attempts consume no budget. Without Postgres, unbudgeted Gemini
+chat limits apply per process. The offline demo never uses Gemini.
+
+`PAPERDESK_GEMINI_RPD=499` limits Gemini attempts per [Pacific calendar day](https://aistudio.google.com/docs/rate-limits).
+An optional `PAPERDESK_GEMINI_USAGE_SNAPSHOT` takes a timestamp with timezone and
+the provider's cumulative count separated by a comma. Only subsequent attempts
+are added. The snapshot expires at midnight Pacific time. Keep it in place
+until then. All workers must use the same settings and database. Requests
+from other clients after the snapshot are invisible to Paperdesk. Without
+Postgres, counts reset on process restart. The USD budget still resets at midnight UTC.
 
 Before each attempt, Paperdesk estimates input tokens from serialized UTF-8
 bytes plus framing overhead and reserves the full output allowance at the selected rates.
@@ -270,6 +285,11 @@ scenarios, with 15 flows across five synthetic companies. A deterministic
 test model exercises the real chat API, graph, memory, streaming and approval
 paths. Its pass rate measures the offline regression suite only. It cannot
 measure a deployed model's task success or detect all prompt regressions.
+
+For an opt-in paid run, the [Gemini evaluation guide](evals/README.md#gemini-evaluation-with-frozen-tools)
+covers the five-case sample, all 75 scenarios, resuming an interrupted run,
+retrying failed cases and reading the cost report. These evaluations use
+real Gemini inference with frozen data and simulated approvals.
 
 Open the [blind review](evals/review.html) locally to grade 100 responses.
 See the [evaluation guide](evals/README.md) for recording, human labels,

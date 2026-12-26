@@ -20,7 +20,7 @@ async def test_restart_preserves_approval_fill_and_memory():
     thread = new_thread_id()
     path = f"/api/threads/{thread}"
     trade = tool_call("place_paper_trade", {"ticker": ticker, "side": "buy", "quantity": 1}, uuid4().hex)
-    model = ScriptedChatModel(script=[AIMessage("Saved."), trade])
+    model = ScriptedChatModel(script=[trade])
     async with open_agent(model, database_url=URL) as graph, client_for(graph) as client:
         await client.post("/api/chat", json={"thread_id": new_thread_id(), "message": "Never trade NVLX"})
         response = await client.post("/api/chat", json={"thread_id": thread, "message": "Buy one QNTA"})
@@ -31,7 +31,7 @@ async def test_restart_preserves_approval_fill_and_memory():
     async with open_agent(model, database_url=URL) as graph, client_for(graph) as client:
         client.cookies.update(cookies)
         memory = (await client.get("/api/memory")).json()
-        assert memory["blocked"] == ["NVLX"] and "Saved." in memory["sessions"][0]["summary"]
+        assert memory["blocked"] == ["NVLX"] and "NVLX blocked." in memory["sessions"][0]["summary"]
         pending = (await client.get(path)).json()["pending_approval"]
         call = pending["trades"][0]["id"]
         response = await client.post(path + "/approval", json={"decisions": {call: "approve"}})

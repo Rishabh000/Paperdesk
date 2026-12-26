@@ -3,6 +3,8 @@ import argparse
 import asyncio
 import hashlib
 import json
+import re
+from decimal import Decimal
 from collections import Counter
 from dataclasses import asdict
 
@@ -25,6 +27,19 @@ MODELS = {"offline": OfflinePolicy, "demo": DemoModel}
 def require(ok, detail):
     if not ok:
         raise ValueError(detail)
+
+
+def check_quote_evidence(reply, quote):
+    """Check additional claims in simple frozen quote replies, including unrequested prices."""
+    if "price" not in quote:
+        return
+    if quote.get("market_open") is None:
+        require(not re.search(r"\b(?:market (?:is |was )?(?:closed|open)|closed at|closing (?:at|price))\b",
+                              reply, re.I), "unsupported market status or closing price")
+    facts = {abs(Decimal(str(quote[field]))) for field in
+             ("price", "prev_close", "day_low", "day_high", "change", "change_pct", "volume")}
+    for amount in re.findall(r"(?<![\d.])\d[\d,]*\.\d+\b", reply):
+        require(Decimal(amount.replace(",", "")) in facts, "unsupported number in quote response")
 
 
 async def post(client, path, **payload):
@@ -81,6 +96,8 @@ async def evaluate(turns, records, transcript, mode="offline", *, model=None, bu
             if turn.outcome:
                 require(len(evidence) == 1 and evidence[0].get("status") == turn.outcome, "wrong trade result")
             reply = "".join(e["text"] for e in events if e["type"] == "token")
+            if turn.tools == ("quote",):
+                check_quote_evidence(reply, evidence[0])
             for fragment in turn.contains:
                 require(fragment.lower() in reply.lower(), f"missing {fragment!r} in {reply!r}")
             state = (await client.get(f"/api/threads/{thread}")).json()

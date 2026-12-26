@@ -56,6 +56,21 @@ def _fields(fragment, active):
     return fields
 
 
+def filing_keyword(state, text):
+    """An unqualified lowercase keyword is not a company symbol."""
+    if state.get("active_ticker") or state.get("last_intent") != "filing":
+        return None
+    match = re.fullmatch(r"(?i:(?:find|search) filings for) ([a-z]+)[.!?]?", text.strip())
+    return match[1] if match else None
+
+
+def needs_quote(state, text):
+    """Only force a read for a resolved market-data request, never for a rule or an order."""
+    return bool(state.get("last_intent") == "quote" and state.get("active_ticker")
+                and re.search(r"\b(quote|price|move|change|range)\b", text, re.I)
+                and not re.search(r"\b(never|avoid|remember|don't|do not)\b", text, re.I))
+
+
 def resolve(state, text):
     """Return the next structured fields and any mandatory clarification."""
     text = text.strip().rstrip(".!").strip()

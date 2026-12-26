@@ -24,6 +24,9 @@ STANDARD = {
     for name in ("google_genai:gemini-3.6-flash", "google_genai:gemini-3.8-flash")
 }
 
+LITE = "google_genai:gemini-3.5-flash-lite"
+STANDARD[LITE] = Pricing(LITE, (300, 2500))
+
 
 def pricing_for(model: str) -> Pricing:
     if not model:
