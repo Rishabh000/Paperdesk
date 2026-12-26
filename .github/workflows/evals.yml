@@ -41,6 +41,10 @@ jobs:
           python -m evals.report
           git diff --exit-code -- evals/review.html src/paperdesk/api/static/results.html
           cat evals/baseline.md >> "$GITHUB_STEP_SUMMARY"
+          echo "## Offline policy" >> "$GITHUB_STEP_SUMMARY"
+          cat evals/out/tool-accuracy.md >> "$GITHUB_STEP_SUMMARY"
+          echo "## Demo model" >> "$GITHUB_STEP_SUMMARY"
+          cat evals/out/demo/tool-accuracy.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

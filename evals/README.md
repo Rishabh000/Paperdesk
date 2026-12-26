@@ -20,6 +20,37 @@ matching baseline and synthetic replay transcripts. It embeds only the
 conversation, decisions, expected checks and baseline outcomes. It reads
 no user sessions. CI checks the generated file for drift.
 
+## Tool selection accuracy
+
+Every run writes `tool-accuracy.md` and `tool-accuracy.json` next to
+`results.json`. Gemini updates them at each checkpoint. Rebuild a report
+from a versioned run and its local traces without calling a provider.
+
+```bash
+python -m evals.tool_accuracy evals/out/demo
+python -m evals.tool_accuracy evals/out/gemini/REPLACE_WITH_TIMESTAMP
+```
+
+Each user turn gets one exact sequence comparison for each metric. Extra,
+missing, repeated and out-of-order names fail. Approval and resume events
+belong to the original turn. A scenario stops at its first failure, so
+unattempted turns do not enter the denominator.
+
+- **Proposals** compare model tool names before argument validation with
+  the expected sequence. A resolved order proposes a paper trade even when
+  the graph later blocks it or the user declines. Reports separate turns
+  with and without a required tool. Graph-only confirmations and clarifications
+  have no model decision. Old traces without proposal names are unscored.
+- **Execution** compares actual agent tool invocations with the scenario's
+  expected tools. Blocked, declined and ineligible trades must never execute.
+  A read-only order preview is an internal check. A tool invocation counts
+  even when it returns an error. Argument validity and answer correctness
+  are separate task checks.
+
+The Markdown report links mismatches to traces. The JSON contains per-turn
+expected and observed names. First-pass and latest scores remain separate
+after retries. N/A means the trace has no observations for that metric.
+
 ## What the baseline measures
 
 [Results by flow](baseline.md) cover 15 dialogue patterns, each repeated on

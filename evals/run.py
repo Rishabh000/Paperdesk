@@ -14,7 +14,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from paperdesk.agent.demo import DemoModel
 from paperdesk.agent.graph import build_graph
 from paperdesk.api.server import create_app
-from . import traces
+from . import tool_accuracy, traces
 from .policy import OfflinePolicy
 from .scenarios import scenarios
 from .tapes import HERE, TAPE, TRADE, Replay
@@ -157,7 +157,10 @@ async def run(update=False, mode="offline"):
     for name, obj in (("results", result), ("transcripts", transcripts), ("failures", failures)):
         (output / f"{name}.json").write_text(json.dumps(obj, indent=2) + "\n")
     traces.index(output, result["cases"])
+    metrics = tool_accuracy.write_report(output, result)
     print(table(result, mode))
+    print("Tool proposals", tool_accuracy.display(metrics["proposals"]),
+          "· Execution", tool_accuracy.display(metrics["execution"]))
     if mode == "demo":
         if failures:
             raise SystemExit(f"{len(failures)} demo scenarios failed. See {output / 'failures.json'}")

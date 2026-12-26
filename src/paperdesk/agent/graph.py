@@ -307,6 +307,14 @@ def build_graph(
                         response = await budget.invoke(client, prompt, schemas, messages, span=span)
                     monitor.usage(span, response, budget)
                     span["tool_count"] = len(response.tool_calls)
+                    if monitor.CASE.get():
+                        # Record names before argument validation or the approval gate.
+                        # Never log arguments or arbitrary provider-generated names.
+                        span["proposed_tools"] = [
+                            c["name"] if c["name"] in tools_by_name else "unknown"
+                            for c in response.tool_calls
+                        ] + ["invalid"] * len(response.invalid_tool_calls)
+                        span["tool_choice_required"] = client is not model_with_tools
         except LimitReached as exc:
             if monitor.CASE.get():
                 raise  # Let paid evaluation pause instead of grading a budget error as an answer.

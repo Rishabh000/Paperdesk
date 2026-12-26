@@ -18,7 +18,7 @@ from paperdesk import config
 from paperdesk.agent import monitor
 from paperdesk.agent.budget import Budget, NANOS
 from paperdesk.agent.rate import gemini_rpm
-from . import traces
+from . import tool_accuracy, traces
 from .run import OUTPUT, evaluate, require
 from .scenarios import scenarios
 from .tapes import HERE, TAPE
@@ -96,7 +96,10 @@ def checkpoint(directory, data, rows):
                                     passed=sum(r["passed"] for r in results.values()),
                                     failed=sum(not r["passed"] for r in results.values()), **cost(rows))
     save(directory / "results.json", data)
+    metrics = tool_accuracy.write_report(directory, data)
     lines = ["# Gemini frozen evaluation", "", data["model"], "",
+             f"[Tool selection](tool-accuracy.md) · Proposals {tool_accuracy.display(metrics['proposals'])} · "
+             f"Execution {tool_accuracy.display(metrics['execution'])}", "",
              f"First pass: {summary['first_passed']}/{summary['first_completed']} completed cases passed. "
              f"Scenario retries started: {summary['retries']}.", "",
              f"Latest: {summary['passed']} passed, {summary['failed']} failed, {summary['total']-len(results)} pending.",
