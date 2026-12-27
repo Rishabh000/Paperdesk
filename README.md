@@ -21,6 +21,9 @@ be waiting when you return.
   new chat and can stop an older order awaiting approval.
 - **Research notes use A2A.** A separate Google ADK agent files completed
   research answers in Postgres. Each demo profile has its own notes and ledger.
+- **Gemini 3.5 Flash-Lite passed 74/75 scenarios (98.67%) on the first pass.**
+  The one failed scenario passed after a fix and a targeted retry.
+  [Benchmark and costs](#gemini-benchmark)
 - **75 of 75 frozen scenarios passed** for both the offline test policy and
   the rules-based demo across 185 user turns. These deterministic checks
   do not measure live model task success.
@@ -270,6 +273,29 @@ PAPERDESK_TEST_DATABASE_URL=postgresql://paperdesk:paperdesk@127.0.0.1:5432/pape
 The tests need no API key. A scripted fake model stands in for the LLM, and
 everything else is real: the graph, the MCP connection, the tool-server
 subprocess and the HTTP layer.
+
+## Gemini benchmark
+
+On December 27, 2026 (UTC), Gemini 3.5 Flash-Lite ran against frozen tool
+responses across 185 user turns. [Saved benchmark summary](evals/gemini-summary.json)
+
+| Stage | Scenarios passed | Provider attempts | Input / output tokens | Budget used |
+| --- | ---: | ---: | ---: | ---: |
+| First pass at `64a5904` | 74/75 (98.67%) | 351 | 459,590 / 12,170 | $0.2091582 |
+| Targeted retry after fix | 1/1 | 3 | 3,579 / 95 | $0.0013112 |
+| Combined results | 75/75 | 354 | 463,169 / 12,265 | $0.2104694 |
+
+On the first pass, the broker correctly rejected a sale without holdings in
+`short-sale/GRNF`. Generating the reply failed. The graph now returns the
+broker's reason directly for a single preflight rejection. Only that scenario
+was rerun. A full run on the updated code remains unmeasured.
+
+Tool names matched in order on **175/175** measured proposal turns, including
+140 with a graph-required tool and 35 without one. Execution sequences matched
+on **185/185** turns, including turns with no calls. Task checks separately
+assess arguments and outcomes. The combined budget includes $0.1696132 in
+estimated usage and $0.0408562 reserved for attempts without confirmed usage.
+Peak traffic was 10 requests per minute.
 
 ## Reproduce the results
 

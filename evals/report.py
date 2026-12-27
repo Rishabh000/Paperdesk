@@ -25,6 +25,26 @@ LABELS = {
 }
 
 
+def gemini_metrics(suite):
+    snapshot = json.loads((HERE / "gemini-summary.json").read_text())
+    require(snapshot["suite"] == suite, "Gemini benchmark uses a different frozen suite")
+    first, combined = snapshot["first"], snapshot["combined"]
+    tools = snapshot["tools"]
+    require(snapshot["retry_cases"] == ["short-sale/GRNF"] and combined["retries"] == 1,
+            "update the Gemini retry description")
+    return {
+        "first": f'{first["passed"]}/{first["total"]}',
+        "rate": f'{first["passed"] / first["total"]:.2%}',
+        "combined": f'{combined["passed"]}/{combined["total"]}',
+        "proposed": '{correct}/{scored}'.format(**tools["proposals"]),
+        "executed": '{correct}/{scored}'.format(**tools["execution"]),
+        "forced": tools["forced"]["scored"], "free": tools["unforced"]["scored"],
+        "attempts": combined["attempts"], "inputs": f'{combined["input_tokens"]:,}',
+        "outputs": f'{combined["output_tokens"]:,}', "total": combined["total_usd"],
+        "retained": combined["retained_usd"], "rpm": combined["peak_rpm"],
+    }
+
+
 def build():
     baseline = json.loads(BASELINE.read_text())
     results = json.loads((OUTPUT / "results.json").read_text())
@@ -46,7 +66,10 @@ def build():
         groups[flow][ticker] = {"passed": passed, "turns": turns}
     require(groups.keys() == LABELS.keys(), "update report flow descriptions")
     data = [{"name": name, "cases": groups[key]} for key, name in LABELS.items()]
-    return ((HERE / "report.template.html").read_text()
+    template = (HERE / "report.template.html").read_text()
+    for key, value in gemini_metrics(results["suite"]).items():
+        template = template.replace(f"__GEMINI_{key}__", str(value))
+    return (template
             .replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", r"\u003c"))
             .replace("__SUITE__", results["suite"][:12]))
 

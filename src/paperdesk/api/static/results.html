@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Offline results · Paperdesk</title>
+<title>Gemini and offline results · Paperdesk</title>
 <link rel="icon" href="/assets/plane.svg">
 <style>
 @font-face{font-family:DM;src:url(/assets/dm-sans.woff2) format("woff2");font-weight:100 1000;font-display:swap}
@@ -48,6 +48,14 @@ button{font:inherit;font-size:14px;padding:7px 12px;margin:3px;cursor:pointer;bo
 button[aria-pressed=true]{color:white;background:var(--green)}
 .method{border-top:1px solid var(--rule);padding-top:24px}
 .method p{margin:14px 0}
+#gemini{border:1px solid var(--rule);border-radius:16px;padding:clamp(16px,3vw,28px);background:#131621}
+#gemini h2{margin:8px 0 20px}
+#gemini dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:14px}
+#gemini dl div{border-left:2px solid #49448b;padding-left:14px}
+#gemini dt{color:var(--dim);font-size:14px}
+#gemini dd{margin:0;font-size:25px;font-weight:650;font-variant-numeric:tabular-nums}
+#gemini dd span{font-size:14px;color:#62e4bf}
+#gemini p{max-width:90ch}
 video{display:block;width:100%;max-width:960px;margin:20px auto;background:#161a25;border-radius:12px}
 footer{font-size:14px;border-top:1px solid var(--rule);color:var(--dim)}
 @media(max-width:700px){.hero{display:block}.score{margin-top:22px;padding:18px 22px}.dots{display:none}summary{grid-template-columns:auto 1fr auto;gap:10px}section{margin:26px 0}.example{padding:12px}nav a{margin:0 0 0 9px;font-size:12px}nav a:last-child{padding:8px 10px}nav strong{font-size:18px;gap:6px}nav strong img{width:24px}}
@@ -60,8 +68,21 @@ footer{font-size:14px;border-top:1px solid var(--rule);color:var(--dim)}
 <p>We replayed multi-turn conversations with a deterministic model and frozen tool responses. These checks measure workflow behavior.</p></div>
 <div class="score"><small>Scenarios passed</small><b id="total"></b><div class="bar" aria-hidden="true"></div><span id="stats"></span></div>
 </section>
+<section id="gemini" class="method">
+<div class="eyebrow">Live model · Frozen tools · 27 Dec 2026 UTC</div>
+<h2>Gemini 3.5 Flash-Lite</h2>
+<dl>
+<div><dt>First pass</dt><dd>74/75 <span>98.67%</span></dd></div>
+<div><dt>After one targeted retry</dt><dd>75/75</dd></div>
+<div><dt>Tool proposals matched</dt><dd>175/175</dd></div>
+<div><dt>Execution sequences matched</dt><dd>185/185</dd></div>
+</dl>
+<p>The broker correctly rejected a GRNF sale without holdings. Gemini’s reply failed during generation. The graph now returns the broker’s reason directly for a single rejected order. Only <strong>short-sale/GRNF</strong> was rerun, and it passed.</p>
+<p>Tool scores compare ordered names per turn. The graph required a tool on 140 proposal turns and left 35 unrestricted. Execution includes turns with no calls. Task checks cover arguments and outcomes separately.</p>
+<p><strong>Including the retry</strong> · 354 provider attempts · 10 peak RPM · 463,169 input and 12,265 output tokens. The $0.2104694 budget total includes $0.0408562 reserved for attempts without confirmed usage.</p>
+</section>
 <section id="scenarios">
-<div class="line"><h2>Explore the scenarios</h2><p>Open a row to replay the conversation.</p></div>
+<div class="line"><h2>Explore the offline scenarios</h2><p>Open a row to replay the conversation.</p></div>
 <div id="rows"></div>
 </section>
 <section class="method"><h2>How scoring works</h2>

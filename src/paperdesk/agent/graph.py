@@ -274,6 +274,15 @@ def build_graph(
                     clarification = "Could not verify this trading rule. Check the Memory panel."
             else:
                 update, clarification = conversation.resolve(state, text)
+        # A single preflight refusal already has a definitive broker answer.
+        # Keep mixed tool batches on the normal synthesis path.
+        elif (isinstance(messages[-1], ToolMessage) and messages[-1].name == TRADE_TOOL
+              and messages[-1].tool_call_id in state.get("denied", {})
+              and len(messages) >= 2 and isinstance(messages[-2], AIMessage)
+              and len(messages[-2].tool_calls) == 1):
+            refusal = json.loads(state["denied"][messages[-1].tool_call_id])
+            reason = refusal.get("reason")
+            clarification = reason if isinstance(reason, str) and reason.strip() else "Paper order rejected."
         current = {**state, **update}
         orders = current.get("requested_orders", [])
         context = {k: current.get(k) for k in ("active_ticker", "previous_tickers", "last_intent", "requested_orders")}
@@ -284,7 +293,10 @@ def build_graph(
         try:
             if clarification:
                 with monitor.step("Generate response") as span:
-                    span["status"] = "rule_confirmation" if current.get("last_intent") == "constraint" else "clarification_or_cancel"
+                    if isinstance(messages[-1], ToolMessage):
+                        span["status"] = "broker_rejection"
+                    else:
+                        span["status"] = "rule_confirmation" if current.get("last_intent") == "constraint" else "clarification_or_cancel"
                     response = AIMessage(clarification)
             else:
                 name = "Generate response" if isinstance(messages[-1], ToolMessage) else "Invoke LLM"

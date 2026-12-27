@@ -84,3 +84,20 @@ async def test_daily_cap_pauses_before_grading(tmp_path, monkeypatch, error):
     with pytest.raises(SystemExit, match="Paused"):
         await g.execute(tmp_path, budget(), None, True, False)
     assert json.loads((tmp_path / "results.json").read_text())["cases"] == {}
+
+
+async def test_short_sale_uses_broker_reason_without_another_model_call():
+    from langchain_core.messages import AIMessage
+    from tests.fakes import ScriptedChatModel, tool_call
+
+    model = ScriptedChatModel(script=[
+        tool_call("get_quote", {"ticker": "GRNF"}, "quote"),
+        AIMessage("GRNF $21.47"),
+        tool_call("place_paper_trade", {"ticker": "GRNF", "side": "sell", "quantity": 1}, "sell"),
+        ValueError("The model should never be asked to rewrite the rejection"),
+    ])
+    transcript = []
+    await g.evaluate(dict(g.scenarios())["short-sale/GRNF"], json.loads(g.TAPE.read_text()),
+                     transcript, model=model)
+    assert len(model.calls) == 3
+    assert transcript[-1]["assistant"] == transcript[-1]["evidence"][0]["reason"]

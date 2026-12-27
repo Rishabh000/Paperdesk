@@ -108,6 +108,10 @@ async def test_results_and_seekable_walkthrough():
         report = await client.get("/results")
         assert report.status_code == 200
         assert "Offline replay" in report.text and "__DATA__" not in report.text
+        assert "__GEMINI_" not in report.text
+        assert "Gemini 3.5 Flash-Lite" in report.text
+        assert "74/75" in report.text and "98.67%" in report.text
+        assert "After one targeted retry</dt><dd>75/75" in report.text
         assert 'src="/demo.mp4"' in report.text
         video = await client.get("/demo.mp4", headers={"Range": "bytes=0-31"})
         assert video.status_code == 206 and video.headers["content-type"] == "video/mp4"
