@@ -1,0 +1,32 @@
+# Use with docker-compose.yml and a separate Compose project and env file.
+services:
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+  notes:
+    restart: unless-stopped
+  web:
+    ports: !reset []
+    restart: unless-stopped
+    networks: [default, edge]
+    environment:
+      PAPERDESK_HTTPS: "1"
+      PAPERDESK_MARKET_PROVIDER: synthetic
+      PAPERDESK_REQUEST_BUDGET_USD: "0"
+      PAPERDESK_DAILY_BUDGET_USD: "0"
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${PAPERDESK_TUNNEL_TOKEN:-}
+    depends_on:
+      web:
+        condition: service_healthy
+    networks: [edge]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  edge: {}

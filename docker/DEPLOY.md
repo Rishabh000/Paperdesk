@@ -84,3 +84,37 @@ verification, recovery or multi-device login. Do not collect private data.
    revision for rollback. Redeploy with the same Compose project name and
    volume. To take the demo offline, disable the proxy site and run
    `docker compose --profile demo down`.
+
+## Cloudflare Tunnel on the Docker host
+
+This alternative keeps the origin on your computer. The computer, Docker
+and the tunnel must stay running. Use a domain managed in Cloudflare and a
+[named tunnel](https://developers.cloudflare.com/tunnel/). Quick Tunnels
+do not support the server-sent events used for chat.
+
+1. Use Docker Compose v2.24.4 or newer. Keep the private, ignored
+   `.env.cloudflare` file separate from the development `.env`. On a new
+   machine initialize it once in the project root.
+
+   ```sh
+   umask 077
+   test -e .env.cloudflare || printf 'PAPERDESK_DB_PASSWORD=%s\nPAPERDESK_TUNNEL_TOKEN=\n' "$(openssl rand -hex 32)" > .env.cloudflare
+   docker/public-demo prepare
+   ```
+
+2. Create a Cloudflare Tunnel named `paperdesk` in the Cloudflare dashboard.
+   Select the Docker connector. Copy just its token into the existing
+   `PAPERDESK_TUNNEL_TOKEN=` line without quotes. Keep the token private.
+   Add a published application for an unused subdomain, with HTTP service
+   `http://web:8000`. Only the web container joins the connector network.
+   Leave the database and ADK services private. Enforce HTTPS at the edge,
+   bypass caching for API requests and limit traffic to the demo hostname.
+3. Run `docker/public-demo publish`, then `docker/public-demo status`.
+   Check the public HTTPS paths `/api/health`, `/results` and `/`. Verify
+   guest isolation, chat streaming and the paper approval flow before sharing.
+   The demo uses synthetic quotes and a rules-based model. All clients
+   behind the connector share the application rate limit.
+4. To update, run `docker/public-demo prepare` again. To stop the stack
+   and keep its data, run `docker/public-demo stop`. Remove the hostname
+   route from Cloudflare if retiring the demo. The Compose project
+   `paperdesk-public` has its own database volume and publishes no host ports.

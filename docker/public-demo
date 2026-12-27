@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ ! -s .env.cloudflare ]; then
+    echo "Create .env.cloudflare as described in docker/DEPLOY.md" >&2
+    exit 1
+fi
+unset PAPERDESK_DB_PASSWORD PAPERDESK_TUNNEL_TOKEN
+compose() {
+    docker compose -p paperdesk-public --env-file .env.cloudflare -f docker-compose.yml -f docker/cloudflare.yml --profile demo "$@"
+}
+case "${1:-}" in
+  prepare) compose up -d --build --wait web ;;
+  publish)
+    grep -Eq '^PAPERDESK_TUNNEL_TOKEN=[A-Za-z0-9_+/=-]{40,}$' .env.cloudflare || {
+      echo 'Missing Cloudflare tunnel token in .env.cloudflare' >&2
+      exit 1
+    }
+    compose --profile tunnel up -d --wait cloudflared ;;
+  status) compose --profile tunnel ps ;;
+  stop) compose --profile tunnel down ;;
+  *) echo 'Usage: docker/public-demo prepare|publish|status|stop' >&2; exit 1 ;;
+esac

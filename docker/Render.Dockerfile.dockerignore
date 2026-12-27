@@ -1,0 +1,13 @@
+**
+!README.md
+!pyproject.toml
+!src/
+!src/**
+!notes/
+!notes/requirements.txt
+!notes/app/
+!notes/app/**/*.py
+!docker/
+!docker/render_start.py
+**/__pycache__/
+**/*.pyc

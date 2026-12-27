@@ -1,0 +1,30 @@
+# Local resource and streaming check. No host database or development secrets.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: temporary
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Render.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://postgres:temporary@db/postgres
+      PORT: 10000
+    mem_limit: 512m
+    memswap_limit: 512m
+    ports: ["127.0.0.1:18080:10000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:10000/api/health')"]
+      interval: 4s
+      timeout: 3s
+      retries: 30

@@ -1,6 +1,7 @@
 """Pinned CPU MiniLM encoder. Only the explicit setup command downloads files."""
 import hashlib
 import os
+import platform
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,12 +19,19 @@ def directory():
     return Path(os.getenv("PAPERDESK_MODEL_DIR", ".models/minilm")).resolve()
 
 
-def download():
+def download(*, compact=False):
     import httpx
 
     directory().mkdir(parents=True, exist_ok=True)
     for name, expected in FILES.items():
         path = directory() / Path(name).name
+        if compact and name == "onnx/model.onnx":
+            if platform.machine().lower() in {"arm64", "aarch64"}:
+                name = "onnx/model_qint8_arm64.onnx"
+                expected = "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474"
+            else:
+                name = "onnx/model_quint8_avx2.onnx"
+                expected = "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21"
         if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == expected:
             continue
         response = httpx.get(f"{BASE}/{name}", follow_redirects=True, timeout=120)
@@ -44,6 +52,10 @@ class MiniLM(Embeddings):
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
+        if os.getenv("PAPERDESK_COMPACT") == "1":
+            options.intra_op_num_threads = 1
+            options.enable_cpu_mem_arena = False
+            options.enable_mem_pattern = False
         self.model = ort.InferenceSession(str(folder / "model.onnx"), options, providers=["CPUExecutionProvider"])
         self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
         self.tokenizer.enable_truncation(max_length=256)
@@ -88,4 +100,4 @@ def index_config():
 
 
 if __name__ == "__main__":
-    download()
+    download(compact=os.getenv("PAPERDESK_COMPACT") == "1")

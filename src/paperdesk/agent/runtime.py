@@ -60,9 +60,13 @@ async def open_storage(database_url: str | None) -> AsyncIterator[tuple[BaseChec
 
     # A pool lets several requests save checkpoints at the same time. The
     # three connection settings are the ones AsyncPostgresSaver requires.
+    compact = os.getenv("PAPERDESK_COMPACT") == "1"
     async with AsyncConnectionPool(
         database_url,
-        max_size=10,
+        min_size=0 if compact else 4,
+        max_size=4 if compact else 10,
+        max_idle=60 if compact else 600,
+        check=AsyncConnectionPool.check_connection if compact else None,
         open=False,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
                 "options": "-c hnsw.iterative_scan=strict_order"},

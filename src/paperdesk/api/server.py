@@ -18,6 +18,7 @@ New threads and memory are scoped to a browser cookie. There is no login yet.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import secrets
@@ -246,7 +247,16 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
                             first = await anext(events)
                         yield sse(first)
                     async for event in events:
-                        yield sse(event)
+                        # The deterministic demo produces a whole reply at once.
+                        # Stream it in small pieces without changing the saved turn.
+                        if demo and event["type"] == "token" and len(event["text"]) > 32:
+                            text = event["text"]
+                            for start in range(0, len(text), 32):
+                                if start:
+                                    await asyncio.sleep(0.025)
+                                yield sse({**event, "text": text[start:start + 32]})
+                        else:
+                            yield sse(event)
             finally:
                 # Also reached when the browser disconnects mid-stream. The run
                 # is cancelled, and its last checkpoint can be resumed later.

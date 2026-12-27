@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: paperdesk
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./docker/Render.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false
