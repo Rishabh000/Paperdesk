@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Reply } from "./reply.mjs";
-import { Panel, request } from "./memory";
+import { Panel, request, apiFetch, setWorkspace } from "./memory";
 import {
   Plus,
   History,
@@ -30,14 +30,13 @@ import {
   Check,
   Hash,
   TriangleAlert,
+  LogOut,
+  LogIn,
 } from "lucide-react";
 import "./app.css";
 
 const money = (value) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
-const threadKey = "paperdesk.thread";
-const thread = localStorage.getItem(threadKey) || crypto.randomUUID();
-localStorage.setItem(threadKey, thread);
-const path = "/api/threads/" + thread;
+let threadKey, thread, path;
 function openThread(id = crypto.randomUUID()) {
   localStorage.setItem(threadKey, id);
   location.reload();
@@ -127,12 +126,26 @@ function Side({ account, ask, busy, panel, hide }) {
         </a>
       </nav>
       <div className="profile">
-        <i>{account.demo ? "DA" : "PD"}</i>
+        <i>{account.email ? account.email[0].toUpperCase() : account.demo ? "DA" : "PD"}</i>
         <div>
-          {account.name || "Paperdesk"}
+          <span title={account.email}>{account.email || (account.google ? "Guest" : account.name || "Paperdesk")}</span>
           <small>{account.demo ? "Rules-based demo" : "Research workspace"}</small>
         </div>
       </div>
+      {account.google && (
+        <div className="identity">
+          {account.email ? (
+            <form action="/api/auth/logout" method="post">
+              <button type="submit"><LogOut />Sign out</button>
+            </form>
+          ) : (
+            <>
+              <a href="/api/auth/google"><LogIn />Sign in with Google</a>
+              <small>Guest chats and balances stay separate.</small>
+            </>
+          )}
+        </div>
+      )}
     </aside>
   );
 }
@@ -377,7 +390,7 @@ function Approval({ trades, submit, busy }) {
 }
 
 async function stream(url, body, receive) {
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -404,8 +417,8 @@ async function stream(url, body, receive) {
   }
 }
 
-function App() {
-  const [account, setAccount] = useState({});
+function App({ initial, authFailed }) {
+  const [account, setAccount] = useState(initial);
   const [items, setItems] = useState([]);
   const [panel, setPanel] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -413,7 +426,7 @@ function App() {
   const [busy, setBusy] = useState(true);
   const [approval, setApproval] = useState(null);
   const [resume, setResume] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(authFailed ? "Google sign-in failed. Your current workspace is unchanged." : "");
   const end = useRef();
   const locked = busy || !!approval || resume;
   const empty = !items.length && !error;
@@ -436,7 +449,6 @@ function App() {
     if (state.running) throw Error("This chat is running in another tab. Reload when it finishes.");
   }
   useEffect(() => {
-    refresh();
     restore()
       .catch((e) => setError(e.message))
       .finally(() => setBusy(false));
@@ -623,4 +635,30 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const root = createRoot(document.getElementById("root"));
+async function start() {
+  root.render(<p className="loading" role="status">Opening Paperdesk…</p>);
+  const account = await request("/api/demo");
+  setWorkspace(account.workspace);
+  const legacy = "paperdesk.thread";
+  threadKey = account.workspace ? legacy + "." + account.workspace : legacy;
+  if (account.workspace && !account.email && localStorage.getItem(legacy)) {
+    if (!localStorage.getItem(threadKey)) localStorage.setItem(threadKey, localStorage.getItem(legacy));
+    localStorage.removeItem(legacy);
+  }
+  thread = localStorage.getItem(threadKey) || crypto.randomUUID();
+  localStorage.setItem(threadKey, thread);
+  path = "/api/threads/" + thread;
+  const result = new URLSearchParams(location.search).get("auth");
+  if (result) history.replaceState(null, "", "/");
+  if (result === "signed-in" || result === "signed-out")
+    localStorage.setItem("paperdesk.identity", crypto.randomUUID());
+  window.addEventListener("storage", (e) => {
+    if (e.key === "paperdesk.identity") location.reload();
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+  root.render(<App initial={account} authFailed={result === "failed"} />);
+}
+start().catch(() => root.render(<div className="loading">Couldn’t open Paperdesk. <a href="/">Retry</a></div>));

@@ -294,7 +294,7 @@ responses across 185 user turns. [Saved benchmark summary](evals/gemini-summary.
 On the first pass, the broker correctly rejected a sale without holdings in
 `short-sale/GRNF`. Generating the reply failed. The graph now returns the
 broker's reason directly for a single preflight rejection. Only that scenario
-was rerun. A full run on the updated code remains unmeasured.
+was rerun during the December 27 evaluation.
 
 Tool names matched in order on **175/175** measured proposal turns, including
 140 with a graph-required tool and 35 without one. Execution sequences matched
@@ -302,6 +302,18 @@ on **185/185** turns, including turns with no calls. Task checks separately
 assess arguments and outcomes. The combined budget includes $0.1696132 in
 estimated usage and $0.0408562 reserved for attempts without confirmed usage.
 Peak traffic was 10 requests per minute.
+
+### Full rerun on December 29, 2026 (UTC)
+
+On [commit a364ed2](https://github.com/Rishabh000/Paperdesk/commit/a364ed24fdba37524b551877154306c6a1ed6226),
+Gemini 3.5 Flash-Lite passed **74/75 on the first pass**, including
+`short-sale/GRNF`. The initial quote request in `overspend/NVLX` failed
+during model execution, before the order check. That scenario passed on
+one retry without a code change, bringing the combined result to **75/75**.
+The combined run matched 175/175 tool proposals and 185/185 execution
+sequences. Across 350 provider attempts, the ledger counted $0.1637209
+in estimated usage and $0.0760776 in reservations, totaling $0.2397985.
+The public results page and video describe the December 27 benchmark.
 
 ## Reproduce the results
 

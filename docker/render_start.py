@@ -45,9 +45,14 @@ def main():
                    PAPERDESK_REQUEST_BUDGET_USD="0", PAPERDESK_DAILY_BUDGET_USD="0",
                    PAPERDESK_NOTES_URL=NOTES + "/a2a/notes", PAPERDESK_SEMANTIC_MEMORY="1",
                    PAPERDESK_COMPACT="1")
+        # Only the web process needs OAuth credentials. Keep callback codes out of logs.
+        for key in ("PAPERDESK_GOOGLE_CLIENT_ID", "PAPERDESK_GOOGLE_CLIENT_SECRET"):
+            if os.getenv(key):
+                env[key] = os.environ[key]
+        env["PAPERDESK_PUBLIC_URL"] = os.getenv("PAPERDESK_PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", "")
         children.append(subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "paperdesk.api.server:app", "--host", "0.0.0.0",
-             "--port", port, "--no-proxy-headers", "--workers", "1"], env=env))
+             "--port", port, "--no-proxy-headers", "--no-access-log", "--workers", "1"], env=env))
         while all(child.poll() is None for child in children):
             time.sleep(1)
         sys.exit("A required service exited. Restart the container.")

@@ -13,7 +13,7 @@ The browser sends the thread id and whatever is new:
 
 The three POSTs answer with the same stream of server-sent events.
 
-New threads and memory are scoped to a browser cookie. There is no login yet.
+Guest cookies and optional Google sessions select separate workspaces.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from paperdesk.tools import market
 from paperdesk.tools import constraints
 from paperdesk.agent import memory, stream, notes, monitor, semantic
 from paperdesk.agent.runtime import open_agent
+from paperdesk.api import auth
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -77,8 +78,12 @@ def sse(event: dict) -> str:
 def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
     """Build the app. Pass a graph to skip starting the tool server (tests do)."""
 
+    login = auth.configured()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if login:
+            await login.setup()
         if graph is not None:
             app.state.graph = graph
             yield
@@ -90,6 +95,10 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
             yield
 
     app = FastAPI(title="Paperdesk", lifespan=lifespan)
+    if login:
+        app.add_api_route("/api/auth/google", login.start, methods=["GET"])
+        app.add_api_route(auth.CALLBACK, login.callback, methods=["GET"])
+        app.add_api_route("/api/auth/logout", login.logout, methods=["POST"])
     if graph is not None:
         app.state.graph = graph
 
@@ -113,17 +122,31 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         cookie = request.cookies.get("paperdesk_profile")
         token = cookie or secrets.token_urlsafe(32)
         request.state.profile = hashlib.sha256(token.encode()).hexdigest()
+        request.state.email = None
+        if login and request.url.path.startswith("/api/") and not request.url.path.startswith(("/api/auth/", "/api/health")):
+            session = await login.session(request.cookies.get(auth.SESSION))
+            if session:
+                request.state.profile, request.state.email = session
+            expected = request.headers.get("X-Paperdesk-Workspace")
+            if expected and expected != auth.digest(request.state.profile):
+                return JSONResponse({"detail": "Workspace changed. Reload to continue."}, status_code=409)
         response = await call_next(request)
-        if not cookie:
-            response.set_cookie("paperdesk_profile", token, httponly=True, samesite="strict",
-                                secure=request.url.scheme == "https" or os.getenv("PAPERDESK_HTTPS") == "1",
+        # Upgrade an existing Strict guest cookie before the round trip to
+        # Google. Never overwrite a missing guest cookie on the callback.
+        if (not cookie and request.url.path != auth.CALLBACK) or (login and request.url.path == "/api/auth/google"):
+            response.set_cookie("paperdesk_profile", token, httponly=True, samesite="lax" if login else "strict",
+                                secure=request.url.scheme == "https" or os.getenv("PAPERDESK_HTTPS") == "1" or bool(login and login.secure),
                                 max_age=31536000)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer" if request.url.path == auth.CALLBACK else "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
         return response
 
     @app.get("/api/demo")
     async def demo_info(request: Request):
         info = {"demo": demo, "notes": bool(os.getenv("PAPERDESK_NOTES_URL"))}
+        if login:
+            info.update(google=True, email=request.state.email, workspace=auth.digest(request.state.profile))
         info["public_quotes"] = market.public_quotes()
         if info["public_quotes"]:
             # Sidebar rendering should never consume data credits.

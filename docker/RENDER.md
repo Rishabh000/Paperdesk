@@ -80,3 +80,54 @@ the demo offline, suspend the web service in Render. Neon retains its data.
 [Render Blueprints](https://render.com/docs/infrastructure-as-code) ·
 [Neon limits](https://neon.com/pricing) ·
 [Neon pgvector](https://neon.com/docs/extensions/pgvector)
+
+## Optional Google sign-in with guest access
+
+The demo opens as a guest. Signing in selects a separate Google workspace
+with its own balance, chat history, approvals, notes and preferences.
+Sign out to return to this browser's guest workspace. No data is merged.
+Sign in on another device and open Chat history to continue a saved chat.
+A Google session lasts seven days. Logout revokes just the current session.
+
+1. Select the project that owns the OAuth credentials in
+   [Google Auth Platform](https://console.cloud.google.com/auth/overview).
+   Under Branding, set Paperdesk as the app name and add a support email.
+   For personal Google accounts use an External audience. In Testing, add
+   your account to Test users. The app requests only openid and email.
+2. Under Clients, choose the existing **Web application** client. Add this
+   exact authorized redirect URI and save it (no trailing slash):
+
+   ```text
+   https://paperdesk-h2xx.onrender.com/api/auth/google/callback
+   ```
+
+   No JavaScript origin is required for this server-side redirect flow.
+   Use your own HTTPS hostname if deploying a fork. For native local tests
+   also register `http://127.0.0.1:8001/api/auth/google/callback`, set
+   `PAPERDESK_PUBLIC_URL=http://127.0.0.1:8001` in .env with your credentials
+   and PostgreSQL URL, then run the native server on port 8001 with
+   `--no-access-log`. Keep the development server private.
+3. Deploy the updated code. On the Render **web service**, go to Environment,
+   then add `PAPERDESK_GOOGLE_CLIENT_ID` and `PAPERDESK_GOOGLE_CLIENT_SECRET`
+   from that client. Retain DATABASE_URL. Save and deploy. The launcher
+   takes the origin from RENDER_EXTERNAL_URL automatically. Only use
+   PAPERDESK_PUBLIC_URL to override it for a different canonical hostname.
+   Never import the full .env file or put credentials in Git or the frontend.
+   No Gemini key, Neon console changes or additional service is needed.
+4. Confirm `/api/demo` returns `"google":true`. Try a guest chat, sign in
+   from the sidebar and check that the signed-in email appears. Save a
+   different chat. Sign out and verify that the guest chat returns. Reopen
+   the signed-in chat on another device. If Google reports redirect_uri_mismatch,
+   compare the exact callback, including scheme, hostname, port and path.
+5. When ready for other Google users, review the consent screen, privacy
+   disclosures and Google's requirements before switching Audience to
+   In production. Guest access remains available during testing.
+
+Postgres stores a derived Google subject identifier, a session token hash
+and the verified email for session display. Expired sessions are refused
+and cleaned up at the next sign-in attempt. Google access and ID tokens are
+discarded after verification. Sign-out does not delete the account's data.
+Removing the OAuth variables disables login and leaves guest access available.
+
+[Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) ·
+[Render environment variables](https://render.com/docs/configure-environment-variables)

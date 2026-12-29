@@ -12,8 +12,22 @@ import {
   Plus,
 } from "lucide-react";
 
+let workspace;
+export function setWorkspace(value) {
+  workspace = value;
+}
+
+export async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (workspace) headers.set("X-Paperdesk-Workspace", workspace);
+  const res = await fetch(path, { ...options, headers });
+  if (res.status === 409 && workspace && (await res.clone().json()).detail === "Workspace changed. Reload to continue.")
+    location.reload();
+  return res;
+}
+
 export async function request(path, options) {
-  const res = await fetch(path, options);
+  const res = await apiFetch(path, options);
   const data = await res.json();
   if (!res.ok)
     throw Error(typeof data.detail === "string" ? data.detail : "Request failed. Please try again.");
