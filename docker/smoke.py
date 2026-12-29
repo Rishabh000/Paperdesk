@@ -14,6 +14,12 @@ def check():
         assert other.get("/api/demo").json()["cash"] == 100000
         response = user.post("/api/chat", json={"thread_id": thread, "message": "NVLX risks"})
         assert "NVLX-10K" in response.text, response.text
+        trace_path = "/api/traces/" + response.headers["x-run-id"]
+        trace = user.get(trace_path).raise_for_status().json()
+        assert trace["status"] == "completed"
+        assert any(step.get("tool") == "search_filings" for step in trace["steps"])
+        assert other.get(trace_path).status_code == 404
+        print("Postgres trace lookup and profile isolation passed.")
         for _ in range(2):
             response = user.post(path + "/notes")
             assert response.json() == {"filed": True}, response.text

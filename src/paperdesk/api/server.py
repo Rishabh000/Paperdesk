@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi import Path as PathParam
@@ -241,12 +242,16 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
                 return
             running.add(thread_id)
             try:
-                with monitor.recording(request.state.trace) as trace:
+                async with monitor.persisted(
+                    request.state.trace, request.app.state.graph.store, request.state.profile
+                ) as trace:
                     if trace.action in {"approval", "resume"}:
                         with monitor.step("Resume execution"):
                             first = await anext(events)
                         yield sse(first)
                     async for event in events:
+                        if event["type"] == "done":
+                            continue
                         # The deterministic demo produces a whole reply at once.
                         # Stream it in small pieces without changing the saved turn.
                         if demo and event["type"] == "token" and len(event["text"]) > 32:
@@ -257,6 +262,8 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
                                 yield sse({**event, "text": text[start:start + 32]})
                         else:
                             yield sse(event)
+                # Readers can fetch the final trace as soon as they see done.
+                yield sse({"type": "done"})
             finally:
                 # Also reached when the browser disconnects mid-stream. The run
                 # is cancelled, and its last checkpoint can be resumed later.
@@ -268,6 +275,13 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
             # Stop proxies from buffering the stream into one lump.
             headers={"X-Run-ID": str(request.state.trace.id), "Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/api/traces/{run_id}")
+    async def get_trace(run_id: UUID, request: Request):
+        item = await request.app.state.graph.store.aget(("run_traces", request.state.profile), str(run_id))
+        if item is None:
+            raise HTTPException(404, "Trace not found.")
+        return item.value
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:

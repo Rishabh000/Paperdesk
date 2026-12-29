@@ -41,7 +41,8 @@ Render's public port. One worker coordinates approvals and active chats.
    copy the assigned HTTPS URL. Future deployments wait for GitHub checks.
    If deployment is waiting, inspect the linked commit's checks in GitHub.
    The launcher forces synthetic data and the deterministic demo model,
-   disables external tracing and sets both model budgets to zero.
+   stores metadata-only traces in Neon, disables external tracing and sets
+   both model budgets to zero. See [trace lookup](../README.md#tracing).
 
 ## 4. Verify the public URL
 
@@ -49,7 +50,7 @@ Open `/api/health` (expect `{"status":"ok"}`), `/results` and the root page.
 Try “NVLX risks”, save the note and request “Buy 2 NVLX”. Reload before
 approving to check recovery. For an automated test, replace the URL below.
 It creates a fresh guest profile, stores synthetic data and approves one
-simulated purchase. It checks that reply chunks arrive over time.
+simulated purchase. It checks streaming, trace contents, profile isolation and approval status.
 
 ```sh
 venv/bin/python docker/render_smoke.py https://YOUR-SERVICE.onrender.com

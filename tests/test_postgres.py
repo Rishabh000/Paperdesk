@@ -25,11 +25,14 @@ async def test_restart_preserves_approval_fill_and_memory():
         await client.post("/api/chat", json={"thread_id": new_thread_id(), "message": "Never trade NVLX"})
         response = await client.post("/api/chat", json={"thread_id": thread, "message": "Buy one QNTA"})
         assert parse_sse(response.text)[1]["type"] == "approval_required"
+        trace_path = "/api/traces/" + response.headers["x-run-id"]
         cookies = client.cookies
 
     model = ScriptedChatModel(script=[ValueError("interrupted after fill")])
     async with open_agent(model, database_url=URL) as graph, client_for(graph) as client:
         client.cookies.update(cookies)
+        saved = (await client.get(trace_path)).json()
+        assert saved["status"] == "awaiting_approval" and saved["steps"]
         memory = (await client.get("/api/memory")).json()
         assert memory["blocked"] == ["NVLX"] and "NVLX blocked." in memory["sessions"][0]["summary"]
         pending = (await client.get(path)).json()["pending_approval"]
@@ -46,6 +49,8 @@ async def test_restart_preserves_approval_fill_and_memory():
         assert (await client.get(path)).json()["unfinished"]
         response = await client.post(path + "/resume")
         assert [e["type"] for e in parse_sse(response.text)] == ["token", "done"]
+        resumed = (await client.get("/api/traces/" + response.headers["x-run-id"])).json()
+        assert resumed["action"] == "resume" and resumed["status"] == "completed"
         assert not (await client.get(path)).json()["unfinished"]
         assert (await client.post(path + "/resume")).status_code == 409
         assert "NVLX" in model.calls[0][0].text

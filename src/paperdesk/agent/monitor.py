@@ -5,11 +5,12 @@ import logging
 import os
 import re
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from anyio import move_on_after
 from langsmith import tracing_context
 from langsmith.run_trees import RunTree
 
@@ -27,7 +28,7 @@ def now():
 
 
 def category(exc):
-    if isinstance(exc, asyncio.CancelledError):
+    if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
         return "cancelled"
     if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower():
         return "timeout"
@@ -61,6 +62,10 @@ class Trace:
             self.meta["eval_case"] = CASE.get()
             self.meta["thread_id"] = opaque(session + thread)
 
+    def snapshot(self):
+        return dict(id=str(self.id), started=self.started.isoformat(), **self.meta,
+                    steps=[dict(step) for step in self.steps])
+
     def finish(self):
         ended = now()
         totals = {key: sum(s.get(key, 0) for s in self.steps)
@@ -68,7 +73,7 @@ class Trace:
         self.meta.update(totals, duration_ms=round((ended-self.started).total_seconds()*1000, 2))
         capture = CAPTURE.get()
         if capture is not None:
-            record = dict(id=str(self.id), **self.meta, steps=self.steps)
+            record = self.snapshot()
             capture.append(record)
         log.info("Paperdesk run %s action=%s duration_ms=%s failure=%s", self.id, self.action,
                  self.meta["duration_ms"], self.meta.get("failure"))
@@ -114,6 +119,37 @@ def recording(trace):
     finally:
         CURRENT.reset(token)
         trace.finish()
+
+
+@asynccontextmanager
+async def persisted(trace, store, profile):
+    """Write before graph execution so a killed worker leaves an incomplete trace."""
+    namespace = ("run_traces", profile)
+
+    async def save(status):
+        record = dict(trace.snapshot(), status=status)
+        try:
+            # Bound cleanup on disconnect. A trace failure must never replay a trade.
+            with move_on_after(5, shield=True) as scope:
+                await store.aput(namespace, record["id"], record, index=False)
+            if not scope.cancel_called:
+                return
+        except Exception:
+            pass
+        log.error("Could not persist trace %s (%s)", trace.id, status)
+
+    await save("incomplete")
+    try:
+        with recording(trace):
+            yield trace
+    finally:
+        if trace.meta.get("failure"):
+            status = "cancelled" if trace.meta["failure"] == "cancelled" else "failed"
+        elif any(step.get("status") == "interrupted" for step in trace.steps):
+            status = "awaiting_approval"
+        else:
+            status = "completed"
+        await save(status)
 
 
 @contextmanager

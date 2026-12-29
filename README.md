@@ -1,12 +1,18 @@
 # Paperdesk
 
+[Try the live demo](https://paperdesk-h2xx.onrender.com/) ·
+[Explore results](https://paperdesk-h2xx.onrender.com/results) ·
+[Watch the two-minute walkthrough](https://paperdesk-h2xx.onrender.com/demo.mp4)
+
 Research a fictional company, save a cited note and decide whether to approve
 a simulated order. Close the tab halfway through and the decision will still
 be waiting when you return.
 
 **Synthetic demo or optional Twelve Data quotes. All trading is simulated. Not investment advice.**
 
-[Two-minute walkthrough](src/paperdesk/api/static/demo.mp4) ·
+The free Render service may take a minute to wake up. Each new browser profile starts with $100,000 in simulated cash.
+
+[Download the walkthrough](src/paperdesk/api/static/demo.mp4) ·
 [Results by flow](evals/baseline.md) ·
 [Design write-up](docs/write-up.md) ·
 [Deployment guide](docker/DEPLOY.md)
@@ -373,7 +379,19 @@ npm run build --prefix frontend
 
 ## Tracing
 
-For local API requests set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY` and
+Chat, approval and resume responses include an `X-Run-ID` header. In the same
+browser profile, open `/api/traces/<run-id>` to inspect the run. For example,
+copy the ID from the chat response in your browser’s Network panel. Other
+profiles receive a 404. Trace records use the app’s Postgres store on Render
+and stay in memory during database-free development. They are excluded from
+semantic search. No LangSmith account is required.
+
+A run starts as `incomplete` so a hard stop leaves evidence. The final write
+records `completed`, `awaiting_approval`, `failed` or `cancelled` before the
+stream ends. A storage failure is logged and may leave a missing or incomplete
+trace. Records have no automatic expiry.
+
+For optional LangSmith export on a local server, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY` and
 `LANGSMITH_PROJECT` in your ignored `.env` and restart the server. The stream
 returns an `X-Run-ID` header. In LangSmith find the run by ID, or use hashed
 thread and session metadata to connect initial requests, approvals and resumes.

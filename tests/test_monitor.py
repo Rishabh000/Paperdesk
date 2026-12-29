@@ -25,7 +25,14 @@ async def test_trace_correlation_and_secrets():
             result = await client.post("/api/chat", json={"thread_id": thread, "message": "Buy 2 QNTA"})
             trade = parse_sse(result.text)[1]["trades"][0]
             assert UUID(result.headers["x-run-id"]) == UUID(runs[0]["id"])
-            await client.post(f"/api/threads/{thread}/approval", json={"decisions": {trade["id"]: "reject"}})
+            path = "/api/traces/" + result.headers["x-run-id"]
+            saved = (await client.get(path)).json()
+            assert saved == dict(runs[0], status="awaiting_approval")
+            async with client_for(graph) as other:
+                assert (await other.get(path)).status_code == 404
+            response = await client.post(f"/api/threads/{thread}/approval", json={"decisions": {trade["id"]: "reject"}})
+            saved = (await client.get("/api/traces/" + response.headers["x-run-id"])).json()
+            assert saved == dict(runs[1], status="completed")
     finally:
         monitor.CAPTURE.reset(token)
     assert len(runs) == 2 and runs[0]["id"] != runs[1]["id"]
@@ -55,7 +62,9 @@ async def test_remote_payload_omits_messages_and_failure_details(monkeypatch):
     monkeypatch.setattr(monitor.RunTree, "post", lambda self, **kw: posted.append(self))
     graph = build_graph(ScriptedChatModel(script=[ValueError("private-failure")]), [], InMemorySaver())
     async with client_for(graph) as client:
-        await client.post("/api/chat", json={"thread_id": new_thread_id(), "message": "private-message"})
+        response = await client.post("/api/chat", json={"thread_id": new_thread_id(), "message": "private-message"})
+        saved = (await client.get("/api/traces/" + response.headers["x-run-id"])).json()
+        assert saved["status"] == "failed" and "private-" not in json.dumps(saved)
     root, = posted
     assert root.error == "execution_error"
     assert any(child.error == "execution_error" and child.name == "Invoke LLM" for child in root.child_runs)
@@ -73,3 +82,32 @@ def test_estimated_cost_includes_reasoning_and_http_classification():
     assert span["output_tokens"] == 5 and span["estimated_cost_usd"] > 0
     assert monitor.category(SimpleNamespace(code=429)) == "rate_limit"
     assert monitor.category(SimpleNamespace(status_code=503)) == "provider_unavailable"
+
+
+async def test_cancelled_run_keeps_trace():
+    import asyncio
+    from langgraph.store.memory import InMemoryStore
+
+    store = InMemoryStore()
+    trace = monitor.Trace("thread", "owner")
+    key = ("run_traces", "owner")
+    with pytest.raises(asyncio.CancelledError):
+        async with monitor.persisted(trace, store, "owner"):
+            assert (await store.aget(key, str(trace.id))).value["status"] == "incomplete"
+            with monitor.step("Invoke LLM"):
+                raise asyncio.CancelledError()
+    saved = (await store.aget(key, str(trace.id))).value
+    assert saved["status"] == "cancelled"
+    assert saved["steps"][0]["failure"] == "cancelled"
+
+
+async def test_trace_outage_does_not_retry_execution_or_log_secrets(caplog):
+    from unittest.mock import AsyncMock
+
+    store = AsyncMock()
+    store.aput.side_effect = RuntimeError("private-details")
+    calls = 0
+    async with monitor.persisted(monitor.Trace("thread"), store, "owner"):
+        calls += 1
+    assert calls == 1 and store.aput.await_count == 2
+    assert "Could not persist trace" in caplog.text and "private-details" not in caplog.text
