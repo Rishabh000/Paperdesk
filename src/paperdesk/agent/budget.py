@@ -36,6 +36,10 @@ CREATE INDEX IF NOT EXISTS paperdesk_usage_request ON paperdesk_usage(request_id
 class SpendLimit(LimitReached):
     """No provider call was made because a spending or profile cap was reached."""
 
+    def __init__(self, message, *, reason="budget"):
+        super().__init__(message)
+        self.reason = reason
+
 
 def dollars(key):
     try:
@@ -106,16 +110,16 @@ class Budget:
             """, (request_id,))
             daily, current = await cursor.fetchone()
             if current + estimate > self.request:
-                raise SpendLimit("Request budget reached. Try a shorter question in a new chat.")
+                raise SpendLimit("Request budget reached. Try a shorter question in a new chat.", reason="request_budget")
             if daily + estimate > self.daily:
-                raise SpendLimit("Daily model budget reached. It resets at midnight UTC.")
+                raise SpendLimit("Daily model budget reached. It resets at midnight UTC.", reason="daily_budget")
             if self.monthly is not None:
                 cursor = await conn.execute("""
                     SELECT coalesce(sum(charge_nano),0) FROM paperdesk_usage
                     WHERE started >= (date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                 """)
                 if (await cursor.fetchone())[0] + estimate > self.monthly:
-                    raise SpendLimit("Monthly model budget reached.")
+                    raise SpendLimit("Monthly model budget reached.", reason="monthly_budget")
             if self.profile_rpd is not None:
                 if not self.request_prefix:
                     raise LimitReached("Missing workspace for public inference.")
@@ -124,7 +128,7 @@ class Budget:
                     AND started >= (date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                 """, (self.request_prefix,))
                 if (await cursor.fetchone())[0] >= self.profile_rpd:
-                    raise SpendLimit("Workspace daily Gemini limit reached.")
+                    raise SpendLimit("Workspace daily Gemini limit reached.", reason="workspace_daily")
             if rpm := rate.gemini_rpm(self.pricing.model):
                 await rate.reserve_slot(conn, rpm)
             await conn.execute("""INSERT INTO paperdesk_usage(attempt, request_id, model, charge_nano)

@@ -155,7 +155,7 @@ A Google session lasts seven days. Logout revokes just the current session.
    Never import the full .env file or put credentials in Git or the frontend.
    No Gemini key, Neon console changes or additional service is needed.
 4. Confirm `/api/demo` returns `"google":true`. Try a guest chat, sign in
-   from the sidebar and check that the signed-in email appears. Save a
+   from the top-right header and check that the signed-in email appears. Save a
    different chat. Sign out and verify that the guest chat returns. Reopen
    the signed-in chat on another device. If Google reports redirect_uri_mismatch,
    compare the exact callback, including scheme, hostname, port and path.

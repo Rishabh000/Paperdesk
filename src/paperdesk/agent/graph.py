@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from dataclasses import replace
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -82,9 +83,34 @@ class AgentState(TypedDict):
     requested_orders: NotRequired[list[dict]]
     profile: NotRequired[str]
     fallback: NotRequired[bool]
+    fallback_reason: NotRequired[str]
     denied: NotRequired[dict[str, str]]
     blocked: NotRequired[list[str]]
     messages: Annotated[list[AnyMessage], add_messages]
+
+
+FALLBACK_MESSAGES = {
+    "budget": "The Gemini spending limit was reached.",
+    "request_budget": "This request exceeds the Gemini budget. Try a shorter question in a new chat.",
+    "daily_budget": "The shared Gemini daily budget resets at midnight UTC.",
+    "monthly_budget": "The shared Gemini monthly budget resets on the first of the month at 00:00 UTC.",
+    "workspace_daily": "This workspace used its daily Gemini allowance. It resets at midnight UTC.",
+    "minute": "Paperdesk reached its shared Gemini rate limit. Try again in a minute.",
+    "shared_daily": "Paperdesk reached its daily Gemini request limit. It resets at midnight Pacific time.",
+    "google_quota": "Google reported a rate or quota limit (429). Try again later.",
+    "google_service": "The Gemini service returned a server error. Try again shortly.",
+}
+
+
+def fallback_reason(exc):
+    """Classify only known limits and service failures, never relay provider text."""
+    if isinstance(exc, SpendLimit):
+        return exc.reason if exc.reason in FALLBACK_MESSAGES else "budget"
+    if isinstance(exc, rate.RateLimited):
+        return "minute"
+    if isinstance(exc, rate.DailyQuotaReached):
+        return "shared_daily"
+    return {"rate_limit": "google_quota", "provider_unavailable": "google_service"}.get(monitor.category(exc))
 
 
 def pending_tool_calls(messages: Sequence[AnyMessage]) -> list[ToolCall]:
@@ -294,14 +320,17 @@ def build_graph(
         prompt = [SystemMessage(SYSTEM_PROMPT + extra), *recent]
         public = budget is not None and budget.profile_rpd is not None and not monitor.CASE.get()
         fallback = public and isinstance(messages[-1], ToolMessage) and state.get("fallback", False)
+        reason = state.get("fallback_reason", "") if fallback else ""
 
         def local_reply():
             from paperdesk.agent.demo import DemoModel
             with monitor.step("Rules-based fallback") as step:
                 step["status"] = "fallback"
+                step["fallback_reason"] = reason or "unknown"
                 answer = DemoModel.answer(prompt)
                 if not answer.tool_calls:
-                    answer.content = "Gemini unavailable · Rules-based reply\n\n" + answer.text
+                    detail = FALLBACK_MESSAGES.get(reason, "Gemini was unavailable for this turn.")
+                    answer.content = f"Rules-based reply · {detail}\n\n" + answer.text
                 return answer
 
         try:
@@ -351,8 +380,9 @@ def build_graph(
         except Exception as exc:
             if monitor.CASE.get():
                 raise  # Let paid evaluation pause instead of grading a budget error as an answer.
-            if public and (isinstance(exc, (SpendLimit, rate.RateLimited, rate.DailyQuotaReached))
-                           or monitor.category(exc) in {"rate_limit", "provider_unavailable"}):
+            if public and (cause := fallback_reason(exc)):
+                reason = cause
+                logging.getLogger(__name__).warning("Gemini fallback reason=%s", reason)
                 fallback = True
                 response = local_reply()
             elif isinstance(exc, LimitReached):
@@ -395,7 +425,8 @@ def build_graph(
                     if refusal:
                         denied[call["id"]] = refusal
                         span["failure"] = "order_rejected"
-        return {**update, "messages": [response], "blocked": blocked, "denied": denied, "fallback": fallback}
+        return {**update, "messages": [response], "blocked": blocked, "denied": denied,
+                "fallback": fallback, "fallback_reason": reason}
 
     async def approve(state: AgentState):
         # Use the original list when replaying this node on resume. New restrictions

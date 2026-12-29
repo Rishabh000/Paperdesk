@@ -132,18 +132,11 @@ function Side({ account, ask, busy, panel, hide }) {
           <small>{account.gemini || (account.demo ? "Rules-based demo" : "Research workspace")}</small>
         </div>
       </div>
-      {account.google && (
+      {account.google && account.email && (
         <div className="identity">
-          {account.email ? (
-            <form action="/api/auth/logout" method="post">
-              <button type="submit"><LogOut />Sign out</button>
-            </form>
-          ) : (
-            <>
-              <a href="/api/auth/google"><LogIn />Sign in with Google</a>
-              <small>Guest chats and balances stay separate.</small>
-            </>
-          )}
+          <form action="/api/auth/logout" method="post">
+            <button type="submit"><LogOut />Sign out</button>
+          </form>
         </div>
       )}
     </aside>
@@ -538,7 +531,7 @@ function App({ initial, authFailed }) {
       )}
       <Side account={displayAccount} ask={ask} busy={locked} panel={show} hide={() => setMobile(false)} />
       <main>
-        <header>
+        <header className={account.google && !account.email ? "guest-header" : ""}>
           <button
             className="desktop"
             aria-label="Toggle sidebar"
@@ -563,6 +556,13 @@ function App({ initial, authFailed }) {
             <i />
             Paper trading
           </div>
+          {account.google && !account.email && (
+            <a className="google-login" href="/api/auth/google" aria-label="Sign in with Google"
+               title="Sign in with Google. Guest chats and balances stay separate.">
+              <LogIn aria-hidden="true" />
+              <span>Sign in<span className="provider"> with Google</span></span>
+            </a>
+          )}
         </header>
         {empty ? (
           <div className="start">

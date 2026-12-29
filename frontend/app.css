@@ -265,7 +265,7 @@ header svg,
 .profile i { flex: none; }
 .profile span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .identity { padding-bottom: 18px; }
-.identity a, .identity button {
+.identity button {
   width: 100%;
   border: 1px solid #45425e;
   border-radius: 10px;
@@ -274,8 +274,31 @@ header svg,
   font-weight: 600;
   background: #242339;
 }
-.identity a:hover, .identity button:hover { background: #343151; }
-.identity small { display: block; margin-top: 8px; color: var(--muted); font-size: 12px; text-align: center; }
+.identity button:hover { background: #343151; }
+.google-login {
+  background: #f2f4ff;
+  color: #191a28;
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 9px;
+  min-height: 38px;
+  padding: 0 13px;
+  gap: 8px;
+  white-space: nowrap;
+}
+.google-login:hover { background: #dcd8ff; }
+.google-login svg { width: 16px; }
+@media (max-width: 690px), (min-width: 851px) and (max-width: 960px) {
+  .guest-header strong { display: none; }
+}
+@media (max-width: 530px) {
+  .google-login { padding: 0 10px; gap: 5px; }
+  .google-login .provider { display: none; }
+}
+@media (max-width: 370px) {
+  .guest-header { padding: 0 9px; gap: 5px; }
+  .google-login svg { display: none; }
+}
 .loading { padding: 20vh 1rem; text-align: center; color: var(--muted); }
 .loading a { color: var(--purple); }
 main {

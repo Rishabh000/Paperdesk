@@ -77,8 +77,17 @@ async def test_guests_and_google_use_the_same_provider_with_distinct_quotas(monk
     assert prefixes[1] == "public:" + monitor.opaque("account-id") + ":"
 
 
-@pytest.mark.parametrize("failure", [SpendLimit("Monthly"), rate.RateLimited(10, 2), rate.DailyQuotaReached()])
-async def test_budget_fallback_without_provider_call(monkeypatch, failure):
+@pytest.mark.parametrize("failure,reason,fragment", [
+    (SpendLimit("private", reason="request_budget"), "request_budget", "shorter question"),
+    (SpendLimit("private", reason="daily_budget"), "daily_budget", "daily budget"),
+    (SpendLimit("private", reason="monthly_budget"), "monthly_budget", "first of the month"),
+    (SpendLimit("private", reason="workspace_daily"), "workspace_daily", "workspace used"),
+    (rate.RateLimited(10, 2), "minute", "in a minute"),
+    (rate.DailyQuotaReached(), "shared_daily", "Pacific time"),
+    (type("ProviderQuota", (Exception,), {"code": 429})("private"), "google_quota", "429"),
+    (type("ProviderBusy", (Exception,), {"code": 503})("private"), "google_service", "server error"),
+])
+async def test_budget_fallback_without_provider_call(monkeypatch, failure, reason, fragment):
     settings(monkeypatch)
 
     async def refuse(*args):
@@ -91,6 +100,10 @@ async def test_budget_fallback_without_provider_call(monkeypatch, failure):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(graph)), base_url="https://test") as c:
         result = await c.post("/api/chat", json={"thread_id": uuid4().hex, "message": "Hello"})
         assert "Rules-based reply" in result.text and not model.calls
+        assert fragment in result.text and "private" not in result.text
+        trace = await c.get("/api/traces/" + result.headers["x-run-id"])
+        assert any(s.get("fallback_reason") == reason for s in trace.json()["steps"])
+        assert "private" not in trace.text
         assert parse_sse(result.text)[-1]["type"] == "done"
 
 
@@ -113,3 +126,33 @@ async def test_profile_and_monthly_caps_are_atomic(monkeypatch):
             await other.reserve(other.request_prefix+"2", 1000)
         finally:
             await conn.execute("DELETE FROM paperdesk_usage WHERE starts_with(request_id, %s)", (prefix,))
+
+
+async def test_reason_survives_tool_call_then_next_turn_tries_gemini(monkeypatch):
+    from langchain_core.tools import tool
+
+    @tool
+    def get_quote(ticker: str):
+        """Get a synthetic quote."""
+        return dict(ticker=ticker, price=10, name="Test", change=1, change_pct=1,
+                    day_low=9, day_high=11, as_of="2026-12-29")
+
+    settings(monkeypatch)
+    attempts = []
+
+    async def reserve(*args):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise rate.RateLimited(10, 3)
+        return uuid4()
+
+    monkeypatch.setattr(Budget, "reserve", reserve)
+    model = ScriptedChatModel(script=[AIMessage("provider recovered")])
+    budget = Budget("", 1, 1, 100, 5, 20, 20000, pricing_for(LITE), profile_rpd=20)
+    graph = build_graph(model, [get_quote], InMemorySaver(), budget=budget)
+    thread = uuid4().hex
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(graph)), base_url="https://test") as c:
+        first = await c.post("/api/chat", json={"thread_id": thread, "message": "Quote NVLX"})
+        assert "in a minute" in first.text and "tool_end" in first.text and not model.calls
+        second = await c.post("/api/chat", json={"thread_id": thread, "message": "Hello"})
+        assert "provider recovered" in second.text and "Rules-based" not in second.text
