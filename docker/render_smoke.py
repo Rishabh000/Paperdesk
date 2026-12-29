@@ -19,6 +19,8 @@ def check(url):
             # Render terminates TLS. Only the disposable loopback test uses HTTP.
             cookie.secure = False
         info = client.get("/api/demo").raise_for_status().json()
+        if info.get("gemini"):
+            raise SystemExit("Gemini is enabled. This offline smoke test will not spend provider quota.")
         assert info["demo"] and not info["public_quotes"] and info["cash"] == 100000
         thread = uuid4().hex
         path = "/api/threads/" + thread

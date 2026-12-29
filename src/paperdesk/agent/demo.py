@@ -88,8 +88,12 @@ class DemoModel(BaseChatModel):
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=self.answer(messages))])
+
+    @staticmethod
+    def answer(messages):
         context = None
         if messages[0].type == "system" and '"conversation"' in messages[0].text:
             saved = json.loads(messages[0].text.rsplit("\n", 1)[-1])
             context = dict(saved["conversation"], matches=saved.get("relevant_memories"), semantic=saved.get("semantic"))
-        return ChatResult(generations=[ChatGeneration(message=reply(messages[-1], context))])
+        return reply(messages[-1], context)

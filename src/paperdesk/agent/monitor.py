@@ -32,7 +32,7 @@ def category(exc):
         return "cancelled"
     if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower():
         return "timeout"
-    if type(exc).__name__ == "LimitReached":
+    if type(exc).__name__ in ("LimitReached", "SpendLimit"):
         return "budget_or_policy_limit"
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     if code == 429:

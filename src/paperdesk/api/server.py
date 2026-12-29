@@ -38,6 +38,7 @@ from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
+from paperdesk import config
 from paperdesk.tools import market
 from paperdesk.tools import constraints
 from paperdesk.agent import memory, stream, notes, monitor, semantic
@@ -103,6 +104,7 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         app.state.graph = graph
 
     demo = os.getenv("PAPERDESK_DEMO") == "1"
+    gemini = config.public_gemini()
     counts = Counter()
     minute = 0
 
@@ -145,6 +147,8 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
     @app.get("/api/demo")
     async def demo_info(request: Request):
         info = {"demo": demo, "notes": bool(os.getenv("PAPERDESK_NOTES_URL"))}
+        if gemini:
+            info["gemini"] = os.environ["PAPERDESK_MODEL"].split(":", 1)[-1]
         if login:
             info.update(google=True, email=request.state.email, workspace=auth.digest(request.state.profile))
         info["public_quotes"] = market.public_quotes()
@@ -277,7 +281,9 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
                             continue
                         # The deterministic demo produces a whole reply at once.
                         # Stream it in small pieces without changing the saved turn.
-                        if demo and event["type"] == "token" and len(event["text"]) > 32:
+                        if gemini and event["type"] == "error":
+                            yield sse({"type": "error", "message": "The request failed. Check the saved chat before retrying."})
+                        elif demo and not gemini and event["type"] == "token" and len(event["text"]) > 32:
                             text = event["text"]
                             for start in range(0, len(text), 32):
                                 if start:

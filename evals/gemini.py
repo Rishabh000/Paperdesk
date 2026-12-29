@@ -39,7 +39,7 @@ def failure_reason(exc):
         return detail[:150]
     if detail.startswith("DailyQuotaReached:"):
         return "Gemini daily request limit reached"
-    if detail.startswith("LimitReached:"):
+    if detail.startswith(("LimitReached:", "SpendLimit:")):
         return "Daily budget reached" if "Daily model budget" in detail else "Request or token limit reached"
     code = re.search(r"\b(400|401|403|404|408|429|500|502|503|504|RESOURCE_EXHAUSTED|UNAVAILABLE|NodeTimeoutError)\b", detail)
     return "Request error " + code[1] if code else type(exc).__name__

@@ -596,6 +596,13 @@ footer {
   font-size: 12px;
   min-height: 53px;
 }
+footer.gemini {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding: 6px 12px;
+  text-align: center;
+}
+footer.gemini div { width: 100%; color: #b8b5d4; }
 footer svg {
   width: 15px;
   height: 15px;

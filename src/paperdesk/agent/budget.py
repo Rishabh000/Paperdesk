@@ -11,6 +11,7 @@ from uuid import uuid4
 import psycopg
 from langchain_core.messages import AIMessage, HumanMessage
 
+from paperdesk import config
 from paperdesk.agent.pricing import Pricing, pricing_for
 from paperdesk.agent import rate
 from paperdesk.agent.rate import LimitReached as LimitReached
@@ -30,6 +31,10 @@ CREATE TABLE IF NOT EXISTS paperdesk_usage (
 CREATE INDEX IF NOT EXISTS paperdesk_usage_started ON paperdesk_usage(started);
 CREATE INDEX IF NOT EXISTS paperdesk_usage_request ON paperdesk_usage(request_id);
 """
+
+
+class SpendLimit(LimitReached):
+    """No provider call was made because a spending or profile cap was reached."""
 
 
 def dollars(key):
@@ -54,6 +59,8 @@ class Budget:
     pricing: Pricing
     wait_for_slot: bool = False
     request_prefix: str = ""
+    monthly: int | None = None
+    profile_rpd: int | None = None
 
     @classmethod
     async def configured(cls, url, *, wait_for_slot=False):
@@ -65,7 +72,11 @@ class Budget:
                      int(os.getenv("PAPERDESK_MAX_OUTPUT_TOKENS", "1000")),
                      int(os.getenv("PAPERDESK_MAX_TOOL_CALLS", "5")),
                      int(os.getenv("PAPERDESK_MAX_TURNS", "20")),
-                     int(os.getenv("PAPERDESK_MAX_INPUT_TOKENS", "20000")), pricing, wait_for_slot)
+                     int(os.getenv("PAPERDESK_MAX_INPUT_TOKENS", "20000")), pricing, wait_for_slot,
+                     monthly=dollars("PAPERDESK_MONTHLY_BUDGET_USD") if config.public_gemini() else None,
+                     profile_rpd=int(os.getenv("PAPERDESK_PROFILE_RPD", "20")) if config.public_gemini() else None)
+        if limits.profile_rpd is not None and limits.profile_rpd < 1:
+            raise ValueError("PAPERDESK_PROFILE_RPD must be positive")
         if min(limits.output, limits.turns, limits.inputs) < 1 or limits.tools < 0:
             raise ValueError("Invalid Paperdesk token, tool or turn limit")
         async with await psycopg.AsyncConnection.connect(url) as conn:
@@ -95,9 +106,25 @@ class Budget:
             """, (request_id,))
             daily, current = await cursor.fetchone()
             if current + estimate > self.request:
-                raise LimitReached("Request budget reached. Try a shorter question in a new chat.")
+                raise SpendLimit("Request budget reached. Try a shorter question in a new chat.")
             if daily + estimate > self.daily:
-                raise LimitReached("Daily model budget reached. It resets at midnight UTC.")
+                raise SpendLimit("Daily model budget reached. It resets at midnight UTC.")
+            if self.monthly is not None:
+                cursor = await conn.execute("""
+                    SELECT coalesce(sum(charge_nano),0) FROM paperdesk_usage
+                    WHERE started >= (date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                """)
+                if (await cursor.fetchone())[0] + estimate > self.monthly:
+                    raise SpendLimit("Monthly model budget reached.")
+            if self.profile_rpd is not None:
+                if not self.request_prefix:
+                    raise LimitReached("Missing workspace for public inference.")
+                cursor = await conn.execute("""
+                    SELECT count(*) FROM paperdesk_usage WHERE starts_with(request_id, %s)
+                    AND started >= (date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                """, (self.request_prefix,))
+                if (await cursor.fetchone())[0] >= self.profile_rpd:
+                    raise SpendLimit("Workspace daily Gemini limit reached.")
             if rpm := rate.gemini_rpm(self.pricing.model):
                 await rate.reserve_slot(conn, rpm)
             await conn.execute("""INSERT INTO paperdesk_usage(attempt, request_id, model, charge_nano)

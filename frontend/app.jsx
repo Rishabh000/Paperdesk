@@ -129,7 +129,7 @@ function Side({ account, ask, busy, panel, hide }) {
         <i>{account.email ? account.email[0].toUpperCase() : account.demo ? "DA" : "PD"}</i>
         <div>
           <span title={account.email}>{account.email || (account.google ? "Guest" : account.name || "Paperdesk")}</span>
-          <small>{account.demo ? "Rules-based demo" : "Research workspace"}</small>
+          <small>{account.gemini || (account.demo ? "Rules-based demo" : "Research workspace")}</small>
         </div>
       </div>
       {account.google && (
@@ -624,7 +624,8 @@ function App({ initial, authFailed }) {
             <div className="dock">{composer}</div>
           </>
         )}
-        <footer>
+        <footer className={account.gemini ? "gemini" : ""}>
+          {account.gemini && <div>Gemini · Chat and relevant memory are sent to Google. Avoid private information.</div>}
           <ShieldCheck />
           {account.public_quotes ? "Twelve Data snapshots" : "Synthetic data"} · Simulated trades · Not investment advice
         </footer>

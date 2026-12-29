@@ -40,9 +40,49 @@ Render's public port. One worker coordinates approvals and active chats.
 4. Select **Deploy Blueprint**. Watch the service logs until Live, then
    copy the assigned HTTPS URL. Future deployments wait for GitHub checks.
    If deployment is waiting, inspect the linked commit's checks in GitHub.
-   The launcher forces synthetic data and the deterministic demo model,
+   By default the launcher uses synthetic data and the deterministic demo model,
    stores metadata-only traces in Neon, disables external tracing and sets
    both model budgets to zero. See [trace lookup](../README.md#tracing).
+
+## Gemini for guests and Google accounts
+
+Deploy the updated image first. In Render's web service under Environment,
+add these three settings, keeping DATABASE_URL and OAuth settings unchanged.
+
+| Key | Value |
+| --- | --- |
+| PAPERDESK_PUBLIC_GEMINI | 1 |
+| PAPERDESK_MODEL | google_genai:gemini-3.5-flash-lite |
+| GOOGLE_API_KEY | Gemini API key stored only on the server |
+
+Save and deploy. The sidebar and `/api/demo` should show the configured
+model. Try a synthetic quote as a guest and after signing in. Inspect
+the trace for model usage. Each question may trigger several provider calls.
+Do not use the offline smoke test while Gemini is enabled.
+
+Both modes keep synthetic data, approval interrupts and separate paper
+accounts. Google receives recent chat messages, summaries, relevant memories,
+constraints and tool results. The agent has no access to OAuth credentials.
+Use a dedicated Gemini project for the public service. Provider billing
+depends on that project's plan. Check its quotas and prices before enabling.
+
+| Optional Render limit | Default |
+| --- | ---: |
+| PAPERDESK_REQUEST_BUDGET_USD | 0.05 |
+| PAPERDESK_DAILY_BUDGET_USD | 2 |
+| PAPERDESK_MONTHLY_BUDGET_USD | 10 |
+| PAPERDESK_PROFILE_RPD | 20 |
+| PAPERDESK_GEMINI_RPM | 10 |
+| PAPERDESK_GEMINI_RPD | 499 |
+
+The PostgreSQL ledger uses estimated model charges, including outstanding
+reservations. Daily and monthly spending and per-workspace attempt counts
+reset on UTC boundaries. The shared Gemini daily count resets at Pacific
+midnight. All limits apply to this database only. New guest cookies can
+reset the workspace count, so keep the shared limits enabled. On budget
+or quota exhaustion the graph uses the rules-based model through the same
+approval gate. To disable public inference set PAPERDESK_PUBLIC_GEMINI to
+0 and redeploy. No provider key is passed to the web process in that mode.
 
 ## 4. Verify the public URL
 

@@ -12,6 +12,12 @@ be waiting when you return.
 
 The free Render service may take a minute to wake up. Each new browser profile starts with $100,000 in simulated cash.
 
+The sidebar shows the active model. With [public Gemini](docker/RENDER.md#gemini-for-guests-and-google-accounts)
+enabled, guests and signed-in users can both use Gemini. Google receives
+chat context, relevant memories and tool results. Use fictional data only.
+Quotes and paper trades remain simulated. Replies made by the rules-based
+fallback are labeled when Gemini limits are reached.
+
 [Download the walkthrough](src/paperdesk/api/static/demo.mp4) ·
 [Results by flow](evals/baseline.md) ·
 [Design write-up](docs/write-up.md) ·

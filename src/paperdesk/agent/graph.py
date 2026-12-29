@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
@@ -41,7 +42,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from paperdesk.tools import constraints
 from paperdesk.agent import conversation, memory, monitor, rate
-from paperdesk.agent.budget import Budget, LimitReached
+from paperdesk.agent.budget import Budget, LimitReached, SpendLimit
 from paperdesk.agent.prompts import SYSTEM_PROMPT
 from paperdesk.config import MODEL_TIMEOUT, TOOL_TIMEOUT
 
@@ -80,6 +81,7 @@ class AgentState(TypedDict):
     conversation_summary: NotRequired[str]
     requested_orders: NotRequired[list[dict]]
     profile: NotRequired[str]
+    fallback: NotRequired[bool]
     denied: NotRequired[dict[str, str]]
     blocked: NotRequired[list[str]]
     messages: Annotated[list[AnyMessage], add_messages]
@@ -290,6 +292,18 @@ def build_graph(
             extra, recent = await memory.context(store, profile, thread, messages, context)
         update["conversation_summary"] = memory.summary(messages[:len(messages) - len(recent)])
         prompt = [SystemMessage(SYSTEM_PROMPT + extra), *recent]
+        public = budget is not None and budget.profile_rpd is not None and not monitor.CASE.get()
+        fallback = public and isinstance(messages[-1], ToolMessage) and state.get("fallback", False)
+
+        def local_reply():
+            from paperdesk.agent.demo import DemoModel
+            with monitor.step("Rules-based fallback") as step:
+                step["status"] = "fallback"
+                answer = DemoModel.answer(prompt)
+                if not answer.tool_calls:
+                    answer.content = "Gemini unavailable · Rules-based reply\n\n" + answer.text
+                return answer
+
         try:
             if clarification:
                 with monitor.step("Generate response") as span:
@@ -298,6 +312,8 @@ def build_graph(
                     else:
                         span["status"] = "rule_confirmation" if current.get("last_intent") == "constraint" else "clarification_or_cancel"
                     response = AIMessage(clarification)
+            elif fallback:
+                response = local_reply()
             else:
                 name = "Generate response" if isinstance(messages[-1], ToolMessage) else "Invoke LLM"
                 client = model_with_tools
@@ -316,7 +332,12 @@ def build_graph(
                             await rate.admit_unbudgeted(*unbudgeted_rate)
                         response = await client.ainvoke(prompt)
                     else:
-                        response = await budget.invoke(client, prompt, schemas, messages, span=span)
+                        scoped = budget
+                        if public:
+                            if not profile:
+                                raise LimitReached("Missing workspace for public inference.")
+                            scoped = replace(budget, request_prefix=f"public:{monitor.opaque(profile)}:")
+                        response = await scoped.invoke(client, prompt, schemas, messages, span=span)
                     monitor.usage(span, response, budget)
                     span["tool_count"] = len(response.tool_calls)
                     if monitor.CASE.get():
@@ -327,10 +348,17 @@ def build_graph(
                             for c in response.tool_calls
                         ] + ["invalid"] * len(response.invalid_tool_calls)
                         span["tool_choice_required"] = client is not model_with_tools
-        except LimitReached as exc:
+        except Exception as exc:
             if monitor.CASE.get():
                 raise  # Let paid evaluation pause instead of grading a budget error as an answer.
-            response = AIMessage(str(exc))
+            if public and (isinstance(exc, (SpendLimit, rate.RateLimited, rate.DailyQuotaReached))
+                           or monitor.category(exc) in {"rate_limit", "provider_unavailable"}):
+                fallback = True
+                response = local_reply()
+            elif isinstance(exc, LimitReached):
+                response = AIMessage(str(exc))
+            else:
+                raise
 
         if keyword and len(response.tool_calls) == 1 and response.tool_calls[0]["name"] == "search_filings":
             # Preserve a literal keyword search rather than guessing an issuer.
@@ -367,7 +395,7 @@ def build_graph(
                     if refusal:
                         denied[call["id"]] = refusal
                         span["failure"] = "order_rejected"
-        return {**update, "messages": [response], "blocked": blocked, "denied": denied}
+        return {**update, "messages": [response], "blocked": blocked, "denied": denied, "fallback": fallback}
 
     async def approve(state: AgentState):
         # Use the original list when replaying this node on resume. New restrictions

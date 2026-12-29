@@ -25,7 +25,13 @@ def database_url() -> str | None:
     return os.getenv("DATABASE_URL", "").strip() or None
 
 
+def public_gemini() -> bool:
+    return os.getenv("PAPERDESK_DEMO") == "1" and os.getenv("PAPERDESK_PUBLIC_GEMINI") == "1"
+
+
 def budget_enabled() -> bool:
+    if public_gemini():
+        return True
     return os.getenv("PAPERDESK_DEMO") != "1" and any(
         k in os.environ for k in ("PAPERDESK_DAILY_BUDGET_USD", "PAPERDESK_REQUEST_BUDGET_USD")
     )
@@ -39,10 +45,12 @@ def load_model(*, output_limit: int | None = None) -> BaseChatModel:
     needs no code change. The matching provider package must be installed
     (see the optional dependencies in pyproject.toml).
     """
-    if os.getenv("PAPERDESK_DEMO") == "1":
+    if os.getenv("PAPERDESK_DEMO") == "1" and not public_gemini():
         from paperdesk.agent.demo import DemoModel
         return DemoModel()
     name = os.getenv("PAPERDESK_MODEL", "").strip()
+    if public_gemini() and (not name.startswith("google_genai:gemini-") or not os.getenv("GOOGLE_API_KEY")):
+        raise RuntimeError("Public Gemini needs a Gemini model and a server-side key.")
     if not name:
         raise RuntimeError(
             "PAPERDESK_MODEL is not set. Copy .env.example to .env and set it to a "

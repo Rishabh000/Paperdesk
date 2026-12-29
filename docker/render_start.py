@@ -1,4 +1,4 @@
-"""Run a single free, synthetic Render demo with a loopback-only ADK agent."""
+"""Run a synthetic Render demo with optional budgeted Gemini and private ADK."""
 import os
 import signal
 import subprocess
@@ -10,12 +10,34 @@ from urllib.parse import urlsplit
 NOTES = "http://127.0.0.1:8080"
 
 
+def gemini_settings():
+    if os.getenv("PAPERDESK_PUBLIC_GEMINI") != "1":
+        return {}
+    model = os.getenv("PAPERDESK_MODEL", "").strip()
+    key = os.getenv("GOOGLE_API_KEY", "").strip()
+    if not key or not model.startswith("google_genai:gemini-"):
+        sys.exit("Public Gemini requires GOOGLE_API_KEY and a Google Gemini PAPERDESK_MODEL.")
+    defaults = {
+        "PAPERDESK_REQUEST_BUDGET_USD": "0.05",
+        "PAPERDESK_DAILY_BUDGET_USD": "2",
+        "PAPERDESK_MONTHLY_BUDGET_USD": "10",
+        "PAPERDESK_PROFILE_RPD": "20",
+        "PAPERDESK_GEMINI_RPM": "10",
+        "PAPERDESK_GEMINI_RPD": "499",
+        "PAPERDESK_PRICES_USD_PER_MILLION": "{}",
+        "PAPERDESK_MODEL_TIMEOUT": "90",
+    }
+    return dict({k: os.getenv(k, v) for k, v in defaults.items()},
+                PAPERDESK_PUBLIC_GEMINI="1", GOOGLE_API_KEY=key, PAPERDESK_MODEL=model)
+
+
 def main():
+    gemini = gemini_settings()
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url or "-pooler." in (urlsplit(url).hostname or ""):
         sys.exit("Set DATABASE_URL to a direct PostgreSQL connection string.")
     port = str(int(os.environ.get("PORT", "10000")))
-    # Pass only the database and runtime settings. Never forward model keys.
+    # The notes agent receives no OAuth or inference credentials.
     env = {k: os.environ[k] for k in ("PATH", "HOME", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE",
                                      "MALLOC_ARENA_MAX", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
                                      "RAYON_NUM_THREADS") if k in os.environ}
@@ -45,6 +67,7 @@ def main():
                    PAPERDESK_REQUEST_BUDGET_USD="0", PAPERDESK_DAILY_BUDGET_USD="0",
                    PAPERDESK_NOTES_URL=NOTES + "/a2a/notes", PAPERDESK_SEMANTIC_MEMORY="1",
                    PAPERDESK_COMPACT="1")
+        env.update(gemini)
         # Only the web process needs OAuth credentials. Keep callback codes out of logs.
         for key in ("PAPERDESK_GOOGLE_CLIENT_ID", "PAPERDESK_GOOGLE_CLIENT_SECRET"):
             if os.getenv(key):
