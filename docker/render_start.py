@@ -1,4 +1,4 @@
-"""Run a synthetic Render demo with optional budgeted Gemini and private ADK."""
+"""Run a paper-trading Render demo with optional budgeted Gemini and private ADK."""
 import os
 import signal
 import subprocess
@@ -31,6 +31,28 @@ def gemini_settings():
                 PAPERDESK_PUBLIC_GEMINI="1", GOOGLE_API_KEY=key, PAPERDESK_MODEL=model)
 
 
+def market_settings():
+    provider = os.getenv("PAPERDESK_MARKET_PROVIDER", "paper").strip().lower()
+    if provider not in {"paper", "twelvedata"}:
+        sys.exit("Render requires PAPERDESK_MARKET_PROVIDER=paper or twelvedata.")
+    settings = {"PAPERDESK_MARKET_PROVIDER": provider,
+                "SEC_USER_AGENT": os.getenv("SEC_USER_AGENT", "").strip()}
+    if provider == "twelvedata":
+        if os.getenv("PAPERDESK_TWELVE_PUBLIC_LICENSE") != "1":
+            sys.exit("Confirm external display and downstream processing rights before enabling Twelve Data.")
+        key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+        if not key:
+            sys.exit("Twelve Data requires TWELVE_DATA_API_KEY.")
+        settings.update(PAPERDESK_TWELVE_PUBLIC_LICENSE="1", TWELVE_DATA_API_KEY=key)
+        for name, default in (("PAPERDESK_QUOTE_CACHE_SECONDS", "60"),
+                              ("PAPERDESK_TWELVE_RPM", "8"), ("PAPERDESK_TWELVE_RPD", "800")):
+            value = os.getenv(name, default).strip()
+            if not value.isdecimal() or int(value) <= 0:
+                sys.exit(f"{name} must be a positive integer.")
+            settings[name] = value
+    return settings
+
+
 def langsmith_settings():
     # Explicit RunTree exports only. Leave SDK auto-tracing off in both processes.
     key = os.getenv("LANGSMITH_API_KEY", "").strip()
@@ -49,6 +71,7 @@ def langsmith_settings():
 
 def main():
     gemini = gemini_settings()
+    market = market_settings()
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url or "-pooler." in (urlsplit(url).hostname or ""):
         sys.exit("Set DATABASE_URL to a direct PostgreSQL connection string.")
@@ -79,10 +102,11 @@ def main():
                 time.sleep(0.5)
         else:
             sys.exit("Notes agent failed its readiness check.")
-        env.update(PAPERDESK_DEMO="1", PAPERDESK_MARKET_PROVIDER="synthetic", PAPERDESK_HTTPS="1",
+        env.update(PAPERDESK_DEMO="1", PAPERDESK_HTTPS="1",
                    PAPERDESK_REQUEST_BUDGET_USD="0", PAPERDESK_DAILY_BUDGET_USD="0",
                    PAPERDESK_NOTES_URL=NOTES + "/a2a/notes", PAPERDESK_SEMANTIC_MEMORY="1",
                    PAPERDESK_COMPACT="1")
+        env.update(market)
         env.update(gemini)
         tracing = langsmith_settings()
         env.update(tracing)

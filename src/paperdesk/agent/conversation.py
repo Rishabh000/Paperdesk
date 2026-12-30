@@ -1,11 +1,11 @@
 """Resolve user intent within a single checkpointed conversation."""
 import re
 
-from paperdesk.tools.market import load_fixtures
+from paperdesk.tools.market import companies
 
 NUMBERS = dict(zip("one two three four five six seven eight nine ten".split(), range(1, 11)))
 RESERVED = set("""
-    IT ITS THIS THAT THEM THOSE BOTH ALL THEY THE AND OR NOW BUY SELL TRADE SHARE OF
+    SEC USD EDGAR IT ITS THIS THAT THEM THOSE BOTH ALL THEY THE AND OR NOW BUY SELL TRADE SHARE OF
     FOR A AN HOW WHAT WHICH FROM FIRST TODAY RANGE RISK RISKS CITE QUOTE PRICE ABOUT
     MOVE DID I WAS FIND NEVER DO NOT STOP YES NO MORE SOME OTHER SAME EACH ALSO EITHER
     ONE THEN LATER NEXT LAST HALF LESS AGAIN HERE THERE IS WHO WITH MY NEW STOCK
@@ -18,12 +18,14 @@ CANCEL = re.compile(r"(?:cancel|stop|forget|never ?mind|no)(?: (?:it|that|the|my
 
 def symbols(text):
     found = []
-    for ticker, company in load_fixtures()["companies"].items():
+    for ticker, company in companies().items():
         match = re.search(rf"\b(?:{ticker}|{re.escape(company['name'])})\b", text, re.I)
         if match:
             found.append((match.start(), ticker))
     for match in re.finditer(r"(?<!\w)(?:\$([a-zA-Z]{1,5})|([A-Z]{1,5}))\b", text):
         ticker = (match[1] or match[2]).upper()
+        if match.start() and text[match.start()-1] == "-" and ticker in {"K", "Q"}:
+            continue
         if match[1] or ticker not in RESERVED:
             found.append((match.start(), ticker))
     return list(dict.fromkeys(t for _, t in sorted(found)))
@@ -45,7 +47,7 @@ def _fields(fragment, active):
                 continue
             key, value = "ticker", active
         elif re.fullmatch(r"\$?[a-z]{1,5}", token) and token.upper() not in RESERVED and (
-            raw.isupper() or raw.startswith("$") or token.upper() in load_fixtures()["companies"]
+            raw.isupper() or raw.startswith("$") or token.upper() in companies()
         ):
             key, value = "ticker", token.lstrip("$").upper()
         else:
@@ -100,7 +102,9 @@ def resolve(state, text):
     trade = re.match(r"^(buy|sell|trade)\b", text, re.I)
     found = symbols(text)
     named = re.fullmatch(r"(?:now )?(?:quote|price of) \$?([a-z]{1,5})[?]?", text, re.I)
-    if named and named[1].upper() not in RESERVED:
+    if named and named[1].upper() not in RESERVED and not any(
+        c["name"].lower() == named[1].lower() for c in companies().values()
+    ):
         found = [named[1].upper()]
     if trade and "?" not in text:
         choice = re.fullmatch(r"(buy|sell) (\d+)(?: shares?(?: of)?)? (\$?[A-Za-z]{1,5}) or (\$?[A-Za-z]{1,5})", text, re.I)

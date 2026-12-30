@@ -25,7 +25,7 @@ def check(url):
         thread = uuid4().hex
         path = "/api/threads/" + thread
         events, times = [], []
-        with client.stream("POST", "/api/chat", json={"message": "NVLX risks", "thread_id": thread}) as res:
+        with client.stream("POST", "/api/chat", json={"message": "Quote AAPL", "thread_id": thread}) as res:
             res.raise_for_status()
             assert res.headers["content-type"].startswith("text/event-stream")
             for line in res.iter_lines():
@@ -36,19 +36,19 @@ def check(url):
                         times.append(monotonic())
         assert events[-1]["type"] == "done" and not any(e["type"] == "error" for e in events)
         assert len(times) > 1 and times[-1] - times[0] > 0.01, "Reply may be buffered"
-        assert "NVLX-10K" in "".join(e.get("text", "") for e in events)
+        assert "Simulated price" in "".join(e.get("text", "") for e in events)
         print(f"Received {len(times)} reply chunks over {times[-1]-times[0]:.3f}s")
         trace_path = "/api/traces/" + res.headers["x-run-id"]
         trace = client.get(trace_path).raise_for_status().json()
         assert trace["status"] == "completed" and trace["action"] == "chat"
-        assert any(step.get("tool") == "search_filings" for step in trace["steps"])
-        assert all(secret not in json.dumps(trace) for secret in (thread, cookie.value, "NVLX"))
+        assert any(step.get("tool") == "get_quote" for step in trace["steps"])
+        assert all(secret not in json.dumps(trace) for secret in (thread, cookie.value, "AAPL"))
         with httpx.Client(base_url=url, timeout=30) as other:
             assert other.get(trace_path).status_code == 404
         print("Research trace, privacy and profile isolation passed.")
         assert client.post(path + "/notes").raise_for_status().json()["filed"]
         assert len(client.get("/api/notes").raise_for_status().json()["notes"]) == 1
-        result = client.post("/api/chat", json={"message": "Buy 2 NVLX", "thread_id": thread})
+        result = client.post("/api/chat", json={"message": "Buy 2 AAPL", "thread_id": thread})
         approval, = [e for line in result.text.splitlines() if line.startswith("data: ")
                      and (e := json.loads(line[6:]))["type"] == "approval_required"]
         assert client.get("/api/demo").json()["cash"] == 100000
@@ -59,7 +59,7 @@ def check(url):
         approved = client.get("/api/traces/" + response.headers["x-run-id"]).raise_for_status().json()
         assert approved["action"] == "approval" and approved["status"] == "completed"
         assert approved["thread_id"] == pending["thread_id"] == trace["thread_id"]
-        assert client.get("/api/demo").json()["cash"] == 99715.30
+        assert client.get("/api/demo").json()["cash"] == 99800
         for message in ("I prefer renewable energy companies.", "Which clean power firms do I like?"):
             result = client.post("/api/chat", json={"thread_id": uuid4().hex, "message": message})
             result.raise_for_status()

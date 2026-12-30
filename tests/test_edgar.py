@@ -70,3 +70,46 @@ def test_unavailable_sec(sec, monkeypatch):
     monkeypatch.setattr(httpx, "get", fail)
     result = market.search_filings("risk", "AAPL")
     assert result["error"] and "private" not in str(result) and not result["results"]
+
+
+def test_paper_mode_sec_independent_of_quotes(sec, monkeypatch):
+    from paperdesk.agent.conversation import resolve
+    monkeypatch.setenv("PAPERDESK_DEMO", "1")
+    monkeypatch.setenv("PAPERDESK_MARKET_PROVIDER", "paper")
+    config = tool_server_transport(None).env
+    assert config["SEC_USER_AGENT"] == edgar.contact() and "TWELVE_DATA_API_KEY" not in config
+    assert resolve({}, "Quote Apple")[0]["active_ticker"] == "AAPL"
+    state, _ = resolve({}, "Apple SEC 10-K risks")
+    assert state["active_ticker"] == "AAPL" and state["last_intent"] == "filing"
+    assert market.search_filings("risk", "AAPL")["data_source"] == "SEC EDGAR"
+    assert len(sec) == 3
+    monkeypatch.setenv("SEC_USER_AGENT", "")
+    assert "error" in market.search_filings("risk", "AAPL")
+    assert len(sec) == 3
+
+
+async def test_chart_shortcuts_select_exact_filing(monkeypatch):
+    from langchain_core.messages import AIMessage
+    from langchain_core.tools import tool
+    from langgraph.checkpoint.memory import InMemorySaver
+    from paperdesk.agent.graph import build_graph
+    from tests.fakes import ScriptedChatModel, new_thread_id
+    from tests.test_api import client_for
+
+    monkeypatch.setenv("PAPERDESK_MARKET_PROVIDER", "paper")
+    calls = []
+
+    @tool
+    def search_filings(query: str, ticker: str):
+        """Search SEC filings."""
+        calls.append((ticker, query))
+        return {"ticker": ticker, "results": [], "data_source": "SEC EDGAR"}
+
+    graph = build_graph(ScriptedChatModel(script=[AIMessage("One"), AIMessage("Two")]),
+                        [search_filings], InMemorySaver())
+    async with client_for(graph) as client:
+        thread = new_thread_id()
+        for message in ["AAPL 10-K risks", "MSFT 10-Q revenue"]:
+            response = await client.post("/api/chat", json={"thread_id": thread, "message": message})
+            assert response.status_code == 200
+    assert calls == [("AAPL", "10-K risks"), ("MSFT", "10-Q revenue")]

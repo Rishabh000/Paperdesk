@@ -9,6 +9,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from paperdesk.agent.conversation import resolve, symbols
 from paperdesk.tools.constraints import BLOCK
+from paperdesk.tools import market
 from paperdesk.agent.semantic import classify
 from paperdesk.agent.stream import tool_text
 
@@ -20,6 +21,10 @@ def render(message):
     if "error" in data:
         return data["error"]
     if "results" in data:
+        if data.get("filing") and data["results"]:
+            filing = data["filing"]
+            excerpts = "\n\n".join(f"{f['text']} [{f['id']}]" for f in data["results"])
+            return f"SEC EDGAR · {filing['ticker']} {filing['form']} · filed {filing['filed']}\n\n{excerpts}"
         return "\n\n".join(f"{f['text']} [{f['id']}]" for f in data["results"]) or "No matching filing."
     if data.get("status") == "rejected_by_user":
         return "You declined the simulated trade. No order placed."
@@ -28,6 +33,14 @@ def render(message):
     if "fill_id" in data:
         return (f"Simulated {data['side']} of {data['quantity']} {data['ticker']} at ${data['price']:.2f}. "
                 f"Cash ${data['cash_after']:,.2f} · Position {data['position_after']} shares.")
+    if data.get("data_source") == "Twelve Data":
+        status = {False: "market closed", True: "market open"}.get(data.get("market_open"), "status unknown")
+        return (f"{data['name']} ({data['ticker']}) · Last quoted at ${data['price']:.2f} USD "
+                f"({data['change']:+.2f}, {data['change_pct']:+.2f}%) · {data['as_of']} · {status}. "
+                "Data provided by Twelve Data. Snapshot may be delayed.")
+    if data.get("as_of") == "undated simulation":
+        return (f"Simulated price for {data['name']} ({data['ticker']}) · ${data['price']:.2f} "
+                f"({data['change']:+.2f}, {data['change_pct']:+.2f}%). No market data used.")
     return (f"{data['name']} ({data['ticker']}) · ${data['price']:.2f} ({data['change']:+.2f}, {data['change_pct']:+.2f}%)\n"
             f"Range ${data['day_low']:.2f}–${data['day_high']:.2f} · Synthetic quote as of {data['as_of']}.")
 
@@ -65,7 +78,7 @@ def reply(message, context=None):
         name = "search_filings"
         query = re.sub(r"^.*?filings? (?:for|about) ", "", text, flags=re.I).strip(".?!")
         if re.search(r"\brisk[s]?\b", text, re.I):
-            query = "risk"
+            query = "10-Q risk" if re.search(r"10[- ]?q|quarterly", text, re.I) else "risk"
         elif "management" in text.lower():
             query = "management"
         args = {"query": query}
@@ -75,6 +88,8 @@ def reply(message, context=None):
         name = "get_quote"
         args = {"ticker": ticker}
     else:
+        if market.research_mode():
+            return AIMessage("Which ticker do you mean? Try “Quote AAPL” or “MSFT risks”.")
         return AIMessage("Which ticker do you mean? Try “Quote NVLX” or “HRBR risks”.")
     return AIMessage("", tool_calls=[{"name": name, "args": args, "id": uuid4().hex}])
 

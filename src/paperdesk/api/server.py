@@ -39,7 +39,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 from paperdesk import config
-from paperdesk.tools import market
+from paperdesk.tools import edgar, market
 from paperdesk.tools import constraints
 from paperdesk.agent import memory, stream, notes, monitor, semantic
 from paperdesk.agent.runtime import open_agent
@@ -152,13 +152,13 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
         if login:
             info.update(google=True, email=request.state.email, workspace=auth.digest(request.state.profile))
         info["public_quotes"] = market.public_quotes()
-        if info["public_quotes"]:
-            # Sidebar rendering should never consume data credits.
-            info["watchlist"] = [{"ticker": ticker, "name": name} for ticker, name in
-                                 [("AAPL", "Apple"), ("MSFT", "Microsoft"), ("NVDA", "NVIDIA"),
-                                  ("AMZN", "Amazon"), ("GOOGL", "Alphabet")]]
-        else:
-            info["watchlist"] = [market.quote(t) for t in market.load_fixtures()["companies"]]
+        info["research_mode"] = market.research_mode()
+        info["edgar"] = market.research_mode() and bool(edgar.contact())
+        # Opening a page should never fetch quotes or consume provider credits.
+        info["watchlist"] = [
+            {"ticker": ticker, "name": company["name"]} if info["research_mode"] else market.quote(ticker)
+            for ticker, company in market.companies().items()
+        ]
         if demo:
             import psycopg
             from paperdesk.tools.ledger import STARTING_CASH

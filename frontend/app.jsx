@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { Markets } from "./markets";
 import { Reply } from "./reply.mjs";
 import { Panel, request, apiFetch, setWorkspace } from "./memory";
 import {
@@ -46,16 +47,16 @@ const prompts = [
   [FileText, "Filing analysis", "What are HRBR’s main risks?"],
   [ArrowRightLeft, "Paper trade", "Buy 10 shares of QNTA"],
 ];
-const researchPrompts = [
-  [ChartLine, "Market quote", "Quote AAPL"],
-  [ChartNoAxesCombined, "Compare stocks", "Compare MSFT and NVDA daily changes"],
+const researchPrompts = (account) => [
+  [ChartLine, account.public_quotes ? "Market quote" : "Simulated quote", "Quote AAPL"],
+  account.edgar ? [FileText, "SEC filing", "MSFT 10-K risks"] : [ChartNoAxesCombined, "Daily change", "Quote NVDA"],
   [ArrowRightLeft, "Paper trade", "Buy 1 share of GOOGL"],
 ];
-const sectors = { NVLX: Cpu, HRBR: Landmark, QNTA: Cloud, GRNF: Leaf, MDWY: Truck };
-function Watchlist({ stocks, ask, busy }) {
+const sectors = { AAPL: ChartLine, MSFT: Cloud, NVDA: Cpu, AMZN: Truck, GOOGL: ChartLine, NVLX: Cpu, HRBR: Landmark, QNTA: Cloud, GRNF: Leaf, MDWY: Truck };
+function Watchlist({ stocks, ask, busy, simulated }) {
   return (
     <div className="watch">
-      <div className="label">Watchlist</div>
+      <div className="label">Watchlist{simulated && " · Simulated"}</div>
       {stocks.map((q) => {
         const Icon = sectors[q.ticker] || ChartLine;
         return (
@@ -112,7 +113,7 @@ function Side({ account, ask, busy, panel, hide }) {
           Memory
         </button>
       </nav>
-      {account.watchlist?.length > 0 && <Watchlist stocks={account.watchlist} busy={busy} ask={ask} />}
+      {account.watchlist?.length > 0 && <Watchlist simulated={account.research_mode && !account.public_quotes} stocks={account.watchlist} busy={busy} ask={ask} />}
       <nav className="bottom">
         <a href="/results">
           <ChartNoAxesCombined />
@@ -344,23 +345,25 @@ function Message({ item }) {
           ? "Completed"
           : "Pending";
     return (
-      <details className="tool">
-        <summary>
-          <ChevronRight />
-          {toolNames[item.name] || item.name}
-          <small>{item.args.ticker}</small> · {status}
-        </summary>
+      <>
+        <details className="tool">
+          <summary>
+            <ChevronRight />
+            {toolNames[item.name] || item.name}
+            <small>{item.args.ticker}</small> · {status}
+          </summary>
+          <pre>
+            {JSON.stringify(item.args, null, 2)}
+            {"\n"}
+            {content}
+          </pre>
+        </details>
         {filing && (
-          <a href={filing.url} target="_blank" rel="noopener noreferrer">
-            Open SEC {filing.form} · Filed {filing.filed} ↗
+          <a className="sec-source" href={filing.url} target="_blank" rel="noopener noreferrer">
+            <FileText />{filing.ticker} · SEC {filing.form} · Filed {filing.filed} ↗
           </a>
         )}
-        <pre>
-          {JSON.stringify(item.args, null, 2)}
-          {"\n"}
-          {content}
-        </pre>
-      </details>
+      </>
     );
   }
   return (
@@ -546,13 +549,13 @@ function App({ initial, authFailed }) {
     items.at(-1)?.type === "assistant" &&
     lastTurn.some((m) => m.type === "tool" && !m.is_error && m.name !== "place_paper_trade");
   const displayAccount = React.useMemo(() => {
-    if (!account.public_quotes) return account;
+    if (!account.research_mode) return account;
     const latest = new Map();
     for (const item of items) {
       if (item.name !== "get_quote" || !item.content) continue;
       try {
         const quote = JSON.parse(item.content);
-        if (quote.data_source === "Twelve Data" && Number.isFinite(quote.change_pct))
+        if ((account.public_quotes ? quote.data_source === "Twelve Data" : quote.as_of === "undated simulation") && Number.isFinite(quote.change_pct))
           latest.set(quote.ticker, quote);
       } catch {}
     }
@@ -600,6 +603,7 @@ function App({ initial, authFailed }) {
             </a>
           )}
         </header>
+        {account.research_mode && <Markets edgar={account.edgar} ask={ask} locked={locked} />}
         {empty ? (
           <div className="start">
             <div className="home">
@@ -607,10 +611,10 @@ function App({ initial, authFailed }) {
               <h1>
                 What should we <em>research?</em>
               </h1>
-              <p>{account.public_quotes ? "Check US stock quotes, compare prices, and practice trading." : "Explore companies, read filings, and practice trading."}</p>
+              <p>{account.public_quotes ? "Check US stock quotes, compare prices, and practice trading." : account.research_mode ? (account.edgar ? "Explore SEC filings and practice trading with simulated prices." : "Practice trading real companies with simulated prices.") : "Explore companies, read filings, and practice trading."}</p>
               {composer}
               <div id="empty">
-                {(account.public_quotes ? researchPrompts : prompts).map(([Icon, title, text]) => (
+                {(account.research_mode ? researchPrompts(account) : prompts).map(([Icon, title, text]) => (
                   <button key={title} disabled={locked} onClick={() => ask(text)}>
                     <i>
                       <Icon />
@@ -663,7 +667,7 @@ function App({ initial, authFailed }) {
         <footer className={account.gemini ? "gemini" : ""}>
           {account.gemini && <div>Gemini · Chat and relevant memory are sent to Google. Avoid private information.</div>}
           <ShieldCheck />
-          {account.public_quotes ? "Twelve Data snapshots" : "Synthetic data"} · Simulated trades · Not investment advice
+          {account.public_quotes ? "Data provided by Twelve Data" : account.research_mode ? "Simulated prices" : "Synthetic data"} · Simulated trades · Not investment advice
         </footer>
       </main>
       {panel && (

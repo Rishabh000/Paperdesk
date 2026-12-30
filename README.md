@@ -4,18 +4,24 @@
 [Explore results](https://paperdesk-h2xx.onrender.com/results) ·
 [Watch the two-minute walkthrough](https://paperdesk-h2xx.onrender.com/demo.mp4)
 
-Research a fictional company, save a cited note and decide whether to approve
+Research a company, save a cited note and decide whether to approve
 a simulated order. Close the tab halfway through and the decision will still
 be waiting when you return.
 
 **Synthetic demo or optional Twelve Data quotes. All trading is simulated. Not investment advice.**
 
+Open **Charts** beside the TradingView ticker tape to switch symbols and
+explore price history. Widget prices may be delayed and are for display
+only. The chat and paper broker use their own configured prices. When SEC
+EDGAR is configured, ask about annual risks or quarterly revenue from the
+chart and follow the source link in chat.
+
 The free Render service may take a minute to wake up. Each new browser profile starts with $100,000 in simulated cash.
 
 The sidebar shows the active model. With [public Gemini](docker/RENDER.md#gemini-for-guests-and-google-accounts)
 enabled, guests and signed-in users can both use Gemini. Google receives
-chat context, relevant memories and tool results. Use fictional data only.
-Quotes and paper trades remain simulated. Replies made by the rules-based
+chat context, relevant memories and tool results. Keep personal information out of demo chats.
+The [Render demo](docker/RENDER.md#company-research-on-render) defaults to real tickers, simulated prices and optional SEC filings. Replies made by the rules-based
 fallback are labeled when Gemini limits are reached.
 
 [Download the walkthrough](src/paperdesk/api/static/demo.mp4) ·
@@ -95,6 +101,8 @@ set these values in the git-ignored `.env` and restart the provider server.
 PAPERDESK_MARKET_PROVIDER=twelvedata
 TWELVE_DATA_API_KEY=replace_me
 PAPERDESK_QUOTE_CACHE_SECONDS=60
+PAPERDESK_TWELVE_RPM=8
+PAPERDESK_TWELVE_RPD=800
 ```
 
 Start a new chat and ask "Quote AAPL". The watchlist shows snapshots from
@@ -104,20 +112,19 @@ in memory per process. Approved paper orders use the latest available
 snapshot, including outside trading hours. Prices can change between a
 proposal and approval. Unavailable quotes block fills. Synthetic filing excerpts stay in fixture mode.
 
-Use `PAPERDESK_MARKET_PROVIDER=synthetic` to switch back. The Docker demo,
-tests and frozen evaluations stay synthetic. Check your data license before
+Use `PAPERDESK_MARKET_PROVIDER=synthetic` to switch back. The local Compose demo and frozen evaluations stay synthetic. Check your data license before
 displaying quotes publicly or sharing them with external services. Model
 calls can include market results. Paperdesk traces omit tool payloads.
 
 ### SEC EDGAR filings
 
-In Twelve Data mode, add `SEC_USER_AGENT="Paperdesk Your Name your-email@example.com"`
+In either `paper` or `twelvedata` mode, add `SEC_USER_AGENT="Paperdesk Your Name your-email@example.com"`
 to your local `.env`. Replace the name and placeholder with your own contact
 details and restart the server. The tool sends this header to the SEC. No SEC
 key is required. See [SEC access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data).
 
 Ask "What risks does AAPL disclose in its latest 10-K?" or "Search MSFT's
-latest 10-Q for cloud revenue." Expand the filing search in chat to open the
+latest 10-Q for cloud revenue." Use the filing link in chat to open the
 original document. This keyword search returns up to five excerpts from the
 latest matching form in recent submissions, defaulting to 10-K. It can miss
 tables, amended filings and synonyms. Verify figures in the source document.

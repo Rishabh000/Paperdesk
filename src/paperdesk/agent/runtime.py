@@ -32,9 +32,12 @@ def tool_server_transport(database_url: str | None) -> StdioTransport:
     as the agent. A stdio server does not inherit the parent's environment
     (only basics such as PATH). Forward only storage and market configuration.
     """
-    env = {"DATABASE_URL": database_url or "", "PAPERDESK_MARKET_PROVIDER": "synthetic"}
+    env = {"DATABASE_URL": database_url or "", "PAPERDESK_MARKET_PROVIDER": market.provider()}
+    if market.research_mode():
+        env["SEC_USER_AGENT"] = edgar.contact()
     if market.public_quotes():
-        env.update(PAPERDESK_MARKET_PROVIDER="twelvedata", SEC_USER_AGENT=edgar.contact(),
+        env.update(PAPERDESK_TWELVE_RPM=os.getenv("PAPERDESK_TWELVE_RPM", "8"),
+                   PAPERDESK_TWELVE_RPD=os.getenv("PAPERDESK_TWELVE_RPD", "800"),
                    TWELVE_DATA_API_KEY=os.getenv("TWELVE_DATA_API_KEY", ""),
                    PAPERDESK_QUOTE_CACHE_SECONDS=os.getenv("PAPERDESK_QUOTE_CACHE_SECONDS", "60"))
     return StdioTransport(

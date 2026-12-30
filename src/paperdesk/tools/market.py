@@ -1,4 +1,4 @@
-"""Select public US quotes for local research or frozen data for demos and evals."""
+"""Separate real-company research, simulated prices and frozen evaluation fixtures."""
 
 from __future__ import annotations
 
@@ -14,13 +14,36 @@ from paperdesk.tools import edgar, twelve
 DATA_SOURCE = "synthetic fixture (not real market data)"
 
 
+# Invented practice scenarios, independent of all market feeds and evaluation data.
+PAPER_COMPANIES = {
+    "AAPL": dict(name="Apple", sector="Technology", price=100, prev_close=98, day_low=97, day_high=101),
+    "MSFT": dict(name="Microsoft", sector="Technology", price=200, prev_close=202, day_low=199, day_high=204),
+    "NVDA": dict(name="NVIDIA", sector="Technology", price=150, prev_close=145, day_low=144, day_high=152),
+    "AMZN": dict(name="Amazon", sector="Consumer Discretionary", price=120, prev_close=121, day_low=119, day_high=123),
+    "GOOGL": dict(name="Alphabet", sector="Communication Services", price=180, prev_close=177, day_low=176, day_high=181),
+}
+
+
+def provider():
+    value = os.getenv("PAPERDESK_MARKET_PROVIDER", "synthetic").strip().lower()
+    if value not in ("synthetic", "paper", "twelvedata"):
+        raise ValueError("Unknown PAPERDESK_MARKET_PROVIDER")
+    if (value == "twelvedata" and os.getenv("PAPERDESK_DEMO") == "1"
+            and os.getenv("PAPERDESK_TWELVE_PUBLIC_LICENSE") != "1"):
+        return "synthetic"
+    return value
+
+
 def public_quotes():
-    if os.getenv("PAPERDESK_DEMO") == "1":
-        return False
-    provider = os.getenv("PAPERDESK_MARKET_PROVIDER", "synthetic").strip().lower()
-    if provider not in ("synthetic", "twelvedata"):
-        raise ValueError("PAPERDESK_MARKET_PROVIDER must be synthetic or twelvedata")
-    return provider == "twelvedata"
+    return provider() == "twelvedata"
+
+
+def research_mode():
+    return provider() in ("paper", "twelvedata")
+
+
+def companies():
+    return PAPER_COMPANIES if research_mode() else load_fixtures()["companies"]
 
 
 @lru_cache(maxsize=1)
@@ -30,7 +53,7 @@ def load_fixtures() -> dict[str, Any]:
 
 
 def known_tickers() -> list[str]:
-    return sorted(load_fixtures()["companies"])
+    return sorted(companies())
 
 
 def normalize_ticker(ticker: str) -> str:
@@ -38,7 +61,7 @@ def normalize_ticker(ticker: str) -> str:
 
 
 def get_company(ticker: str) -> dict[str, Any] | None:
-    return load_fixtures()["companies"].get(normalize_ticker(ticker))
+    return companies().get(normalize_ticker(ticker))
 
 
 def quote(ticker: str) -> dict[str, Any]:
@@ -64,8 +87,8 @@ def quote(ticker: str) -> dict[str, Any]:
         "change_pct": round(100 * change / company["prev_close"], 2),
         "day_low": company["day_low"],
         "day_high": company["day_high"],
-        "volume": company["volume"],
-        "as_of": load_fixtures()["as_of"],
+        "volume": company.get("volume"),
+        "as_of": "undated simulation" if research_mode() else load_fixtures()["as_of"],
         "data_source": DATA_SOURCE,
     }
 
@@ -98,7 +121,7 @@ def search_filings(query: str, ticker: str | None = None, limit: int = 3) -> dic
     """
     limit = max(1, min(int(limit), 5))
     symbol = normalize_ticker(ticker) if ticker else None
-    if public_quotes():
+    if research_mode():
         return edgar.search(query, symbol, limit)
     if symbol and get_company(symbol) is None:
         return {

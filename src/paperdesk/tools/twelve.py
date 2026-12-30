@@ -3,7 +3,7 @@ import math
 import os
 import re
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import date
 from threading import Lock
 
@@ -12,6 +12,21 @@ import httpx
 SOURCE = "Twelve Data"
 _cache = OrderedDict()
 _lock = Lock()
+_attempts = deque()
+
+
+def _reserve(now):
+    """Called under the cache lock. Failed requests also consume quota."""
+    minute = int(os.getenv("PAPERDESK_TWELVE_RPM", "8"))
+    day = int(os.getenv("PAPERDESK_TWELVE_RPD", "800"))
+    while _attempts and _attempts[0] <= now - 86400:
+        _attempts.popleft()
+    if len(_attempts) >= day:
+        return "Twelve Data daily limit reached. Try later."
+    if minute <= 0 or (len(_attempts) >= minute and _attempts[-minute] > now - 60):
+        return "Twelve Data minute limit reached. Try later."
+    _attempts.append(now)
+    return None
 
 
 def _price(value):
@@ -67,6 +82,8 @@ def quote(symbol):
             return cached.copy()
         try:
             ttl = int(os.getenv("PAPERDESK_QUOTE_CACHE_SECONDS", "60"))
+            if error := _reserve(time.monotonic()):
+                return {**result, "error": error}
             result.update(_fetch(symbol, key))
         except (httpx.HTTPError, ValueError, KeyError, TypeError, OverflowError):
             result["error"] = "Twelve Data quote unavailable or invalid. Try again later."

@@ -3,7 +3,7 @@
 The [Blueprint](../render.yaml) requests a single **Free** web service in Virginia.
 Render provides an HTTPS address ending in `.onrender.com`. This setup runs
 independently of the Mac and Cloudflare. Use a new Neon Free project for
-synthetic conversations only. Guest profiles depend on browser cookies.
+demo conversations only. Guest profiles depend on browser cookies.
 
 ## 1. Prepare the repository
 
@@ -40,9 +40,56 @@ Render's public port. One worker coordinates approvals and active chats.
 4. Select **Deploy Blueprint**. Watch the service logs until Live, then
    copy the assigned HTTPS URL. Future deployments wait for GitHub checks.
    If deployment is waiting, inspect the linked commit's checks in GitHub.
-   By default the launcher uses synthetic data and the deterministic demo model,
+   By default the launcher uses simulated prices and the deterministic demo model,
    stores metadata-only traces in Neon, disables external tracing and sets
    both model budgets to zero. See [trace lookup](../README.md#tracing).
+
+## Company research on Render
+
+The default `PAPERDESK_MARKET_PROVIDER=paper` lists AAPL, MSFT, NVDA, AMZN
+and GOOGL. The ticker tape and **Charts** panel load directly from
+TradingView in the browser. Prices can be delayed depending on market and feed.
+No TradingView account, API key or new Render service is needed. The browser
+contacts TradingView when the tape loads. If you add a Content Security Policy,
+allow `https://www.tradingview-widget.com` in `frame-src`. The widgets do not
+supply data to chat, Gemini, evaluations or simulated orders.
+
+In paper mode, chat quotes, daily changes and ranges are fixed practice values.
+They have no connection to exchange prices. Orders use simulated cash and
+require approval. Historical fixture conversations stay in your account.
+Start a new chat to avoid mixing old and new symbols.
+
+In Render **Environment**, set `SEC_USER_AGENT` to the app name, your name
+and a working email address separated by spaces. The SEC receives this
+contact header. Save and deploy. Check `/api/demo` for `research_mode: true`,
+`edgar: true` and `public_quotes: false`. Ask “MSFT 10-K risks” and open the
+filing link. In **Charts**, select MSFT and ask about 10-Q revenue.
+The shortcut sends a research question to chat and can use Gemini quota.
+Missing contact details or an unavailable filing produce an
+error. No synthetic filing is substituted.
+
+### Licensed Twelve Data deployments only
+
+[Check usage rights](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data)
+before enabling public quotes. Basic and individual plans are for internal
+use. Confirm rights for the specific dataset, external display, storage
+and any downstream processing (including Gemini and notes). A flag cannot
+grant rights. Leave these settings unset on the free public demo.
+
+For an authorized deployment set `PAPERDESK_MARKET_PROVIDER=twelvedata`,
+`TWELVE_DATA_API_KEY` as a secret and `PAPERDESK_TWELVE_PUBLIC_LICENSE=1`
+to acknowledge permission. The launcher rejects an incomplete setup.
+Check `public_quotes: true` and try “Quote AAPL”. Snapshots may be delayed.
+Failed requests block fills. Switching providers changes execution prices,
+so resolve pending orders before switching and use separate demo accounts.
+
+The single MCP process caches successful quotes for
+`PAPERDESK_QUOTE_CACHE_SECONDS` (60 by default). Rolling request limits
+`PAPERDESK_TWELVE_RPM` (8) and `PAPERDESK_TWELVE_RPD` (800) count upstream
+attempts including errors. Cache hits are free. These are app limits,
+not an account quota guarantee. Counters reset on process restart and
+are not shared across instances or other applications using the key.
+SEC access is separate and spaced at least 250 ms apart in this process.
 
 ## LangSmith on Render
 
@@ -75,11 +122,11 @@ add these three settings, keeping DATABASE_URL and OAuth settings unchanged.
 | GOOGLE_API_KEY | Gemini API key stored only on the server |
 
 Save and deploy. The sidebar and `/api/demo` should show the configured
-model. Try a synthetic quote as a guest and after signing in. Inspect
+model. Try a simulated AAPL quote as a guest and after signing in. Inspect
 the trace for model usage. Each question may trigger several provider calls.
 Do not use the offline smoke test while Gemini is enabled.
 
-Both modes keep synthetic data, approval interrupts and separate paper
+Both modes keep approval interrupts and separate paper
 accounts. Google receives recent chat messages, summaries, relevant memories,
 constraints and tool results. The agent has no access to OAuth credentials.
 Use a dedicated Gemini project for the public service. Provider billing
@@ -101,12 +148,12 @@ midnight. All limits apply to this database only. New guest cookies can
 reset the workspace count, so keep the shared limits enabled. On budget
 or quota exhaustion the graph uses the rules-based model through the same
 approval gate. To disable public inference set PAPERDESK_PUBLIC_GEMINI to
-0 and redeploy. No provider key is passed to the web process in that mode.
+0 and redeploy. No Gemini key is passed to the web process in that mode.
 
 ## 4. Verify the public URL
 
 Open `/api/health` (expect `{"status":"ok"}`), `/results` and the root page.
-Try “NVLX risks”, save the note and request “Buy 2 NVLX”. Reload before
+Try “Quote AAPL”, save the note and request “Buy 2 AAPL”. Reload before
 approving to check recovery. For an automated test, replace the URL below.
 It creates a fresh guest profile, stores synthetic data and approves one
 simulated purchase. It checks streaming, trace contents, profile isolation and approval status.

@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from uuid import uuid4
 from dataclasses import replace
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
@@ -41,7 +42,7 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.types import RetryPolicy, interrupt
 from typing_extensions import NotRequired, TypedDict
 
-from paperdesk.tools import constraints
+from paperdesk.tools import constraints, market
 from paperdesk.agent import conversation, memory, monitor, rate
 from paperdesk.agent.budget import Budget, LimitReached, SpendLimit
 from paperdesk.agent.prompts import SYSTEM_PROMPT
@@ -285,6 +286,7 @@ def build_graph(
         profile = state.get("profile", "")
         messages = state["messages"]
         update, clarification, keyword = {}, None, None
+        filing = None
         if isinstance(messages[-1], HumanMessage):
             text = messages[-1].text
             rule = constraints.parse(text)
@@ -302,6 +304,12 @@ def build_graph(
                     clarification = "Could not verify this trading rule. Check the Memory panel."
             else:
                 update, clarification = conversation.resolve(state, text)
+                # Chart shortcuts explicitly specify the issuer and form. Preserve
+                # both even if the prior conversation concerned another company.
+                symbol, _, topic = text.strip().partition(" ")
+                if (market.research_mode() and symbol in market.PAPER_COMPANIES
+                        and topic in {"10-K risks", "10-Q revenue"} and "search_filings" in tools_by_name):
+                    filing = {"ticker": symbol, "query": topic}
         # A single preflight refusal already has a definitive broker answer.
         # Keep mixed tool batches on the normal synthesis path.
         elif (isinstance(messages[-1], ToolMessage) and messages[-1].name == TRADE_TOOL
@@ -341,6 +349,8 @@ def build_graph(
                     else:
                         span["status"] = "rule_confirmation" if current.get("last_intent") == "constraint" else "clarification_or_cancel"
                     response = AIMessage(clarification)
+            elif filing:
+                response = AIMessage("", tool_calls=[{"name": "search_filings", "args": filing, "id": uuid4().hex}])
             elif fallback:
                 response = local_reply()
             else:
