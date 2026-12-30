@@ -45,7 +45,7 @@ from typing_extensions import NotRequired, TypedDict
 from paperdesk.tools import constraints, market
 from paperdesk.agent import conversation, memory, monitor, rate
 from paperdesk.agent.budget import Budget, LimitReached, SpendLimit
-from paperdesk.agent.prompts import SYSTEM_PROMPT
+from paperdesk.agent.prompts import SYSTEM_PROMPT, correct_sec_label, turn_sources
 from paperdesk.config import MODEL_TIMEOUT, TOOL_TIMEOUT
 
 AGENT = "agent"
@@ -328,7 +328,9 @@ def build_graph(
         with monitor.step("Retrieve memory"):
             extra, recent, older = await memory.context(store, profile, thread, messages, context)
         update["conversation_summary"] = older
-        prompt = [SystemMessage(SYSTEM_PROMPT + extra), *recent]
+        sources = turn_sources(recent)
+        guidance = "\nSources for this turn\n" + "\n".join(sources.values()) if sources else ""
+        prompt = [SystemMessage(SYSTEM_PROMPT + guidance + extra), *recent]
         public = budget is not None and budget.profile_rpd is not None and not monitor.CASE.get()
         fallback = public and isinstance(messages[-1], ToolMessage) and state.get("fallback", False)
         reason = state.get("fallback_reason", "") if fallback else ""
@@ -403,6 +405,7 @@ def build_graph(
             else:
                 raise
 
+        response = correct_sec_label(response, sources)
         if keyword and len(response.tool_calls) == 1 and response.tool_calls[0]["name"] == "search_filings":
             # Preserve a literal keyword search rather than guessing an issuer.
             response.tool_calls[0]["args"] = {"query": keyword}

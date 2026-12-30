@@ -90,6 +90,7 @@ async def _run(graph: CompiledStateGraph, thread_id: str, graph_input: Any) -> A
                 yield event
         return
     streaming_id: str | None = None
+    streamed = []
     try:
         async for part in graph.astream(
             graph_input,
@@ -103,6 +104,8 @@ async def _run(graph: CompiledStateGraph, thread_id: str, graph_input: Any) -> A
                 if metadata.get("langgraph_node") == AGENT and isinstance(chunk, AIMessage) and chunk.text:
                     if streaming_id is not None and chunk.id != streaming_id:
                         yield {"type": "reset"}
+                        streamed.clear()
+                    streamed.append(chunk.text)
                     streaming_id = chunk.id
                     yield {"type": "token", "text": chunk.text}
 
@@ -114,10 +117,15 @@ async def _run(graph: CompiledStateGraph, thread_id: str, graph_input: Any) -> A
                         for interrupt in update:
                             yield {"type": "approval_required", "trades": interrupt.value["trades"]}
                         continue
-                    if node == AGENT:
-                        streaming_id = None
                     for message in (update or {}).get("messages", []):
                         if node == AGENT and isinstance(message, AIMessage):
+                            # Reconcile a corrected final answer with the tokens
+                            # already shown so chat and saved history agree.
+                            if streamed and not message.tool_calls and message.text and message.text != "".join(streamed):
+                                yield {"type": "reset"}
+                                yield {"type": "token", "text": message.text}
+                            streamed.clear()
+                            streaming_id = None
                             for call in message.tool_calls:
                                 yield {
                                     "type": "tool_start",
