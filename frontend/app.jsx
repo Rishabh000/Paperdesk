@@ -132,14 +132,49 @@ function Side({ account, ask, busy, panel, hide }) {
           <small>{account.gemini || (account.demo ? "Rules-based demo" : "Research workspace")}</small>
         </div>
       </div>
-      {account.google && account.email && (
-        <div className="identity">
-          <form action="/api/auth/logout" method="post">
-            <button type="submit"><LogOut />Sign out</button>
-          </form>
-        </div>
-      )}
     </aside>
+  );
+}
+
+function ProfileMenu({ email }) {
+  const [open, setOpen] = useState(false);
+  const container = useRef(null);
+  const trigger = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event) {
+      if (!container.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [open]);
+
+  return (
+    <div className="profile-menu" ref={container} onKeyDown={(event) => {
+      if (open && event.key === "Escape") {
+        setOpen(false);
+        trigger.current.focus();
+      }
+    }}>
+      <button ref={trigger} aria-expanded={open} aria-controls="profile-actions"
+              aria-label="Profile" onClick={() => setOpen(!open)}>
+        <i aria-hidden="true">{email[0].toUpperCase()}</i>
+        <span>Profile</span>
+        <ChevronDown aria-hidden="true" />
+      </button>
+      <div id="profile-actions" hidden={!open}>
+        <small>Google account</small>
+        <div title={email}>{email}</div>
+        <form action="/api/auth/logout" method="post">
+          <button type="submit"><LogOut aria-hidden="true" />Sign out</button>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -531,7 +566,7 @@ function App({ initial, authFailed }) {
       )}
       <Side account={displayAccount} ask={ask} busy={locked} panel={show} hide={() => setMobile(false)} />
       <main>
-        <header className={account.google && !account.email ? "guest-header" : ""}>
+        <header className={account.google ? "account-header" : ""}>
           <button
             className="desktop"
             aria-label="Toggle sidebar"
@@ -556,6 +591,7 @@ function App({ initial, authFailed }) {
             <i />
             Paper trading
           </div>
+          {account.google && account.email && <ProfileMenu email={account.email} />}
           {account.google && !account.email && (
             <a className="google-login" href="/api/auth/google" aria-label="Sign in with Google"
                title="Sign in with Google. Guest chats and balances stay separate.">

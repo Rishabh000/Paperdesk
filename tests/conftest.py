@@ -12,4 +12,5 @@ os.environ["LANGSMITH_TRACING"] = os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 os.environ["PAPERDESK_MARKET_PROVIDER"] = "synthetic"
 os.environ["SEC_USER_AGENT"] = ""
+os.environ["PAPERDESK_LANGSMITH_TRACING"] = "false"
 os.environ["PAPERDESK_EVAL_TRACING"] = "false"

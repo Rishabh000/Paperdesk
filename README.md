@@ -409,6 +409,8 @@ records `completed`, `awaiting_approval`, `failed` or `cancelled` before the
 stream ends. A storage failure is logged and may leave a missing or incomplete
 trace. Records have no automatic expiry.
 
+On Render, [configure metadata-only LangSmith export](docker/RENDER.md#langsmith-on-render) with a service secret.
+
 For optional LangSmith export on a local server, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY` and
 `LANGSMITH_PROJECT` in your ignored `.env` and restart the server. The stream
 returns an `X-Run-ID` header. In LangSmith find the run by ID, or use hashed

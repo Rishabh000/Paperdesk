@@ -77,8 +77,11 @@ class Trace:
             capture.append(record)
         log.info("Paperdesk run %s action=%s duration_ms=%s failure=%s", self.id, self.action,
                  self.meta["duration_ms"], self.meta.get("failure"))
-        flag = "PAPERDESK_EVAL_TRACING" if CASE.get() else "LANGSMITH_TRACING"
-        if os.getenv(flag, "").lower() not in ("true", "1"):
+        if CASE.get():
+            enabled = os.getenv("PAPERDESK_EVAL_TRACING", "")
+        else:
+            enabled = os.getenv("PAPERDESK_LANGSMITH_TRACING", os.getenv("LANGSMITH_TRACING", ""))
+        if enabled.lower() not in ("true", "1"):
             return
         try:
             root = RunTree(id=self.id, name="User request", start_time=self.started,

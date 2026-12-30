@@ -44,6 +44,25 @@ Render's public port. One worker coordinates approvals and active chats.
    stores metadata-only traces in Neon, disables external tracing and sets
    both model budgets to zero. See [trace lookup](../README.md#tracing).
 
+## LangSmith on Render
+
+1. In the Paperdesk web service, open **Environment** and add
+   `LANGSMITH_API_KEY` as a secret. Keep it out of Git and the frontend.
+   If `LANGSMITH_TRACING` already exists, set it to `true`.
+2. The default project is `paperdesk-render`. Set `LANGSMITH_PROJECT` to
+   override it. Set `LANGSMITH_ENDPOINT` or `LANGSMITH_WORKSPACE_ID` only
+   if required by your workspace.
+3. Save and deploy the updated launcher. Check for
+   `LangSmith metadata export: configured` in the startup logs. This
+   confirms configuration only. Send a test chat, copy the `X-Run-ID`
+   response header from `/api/chat` in browser developer tools and find
+   that run in the LangSmith project to verify delivery.
+
+Only the web process receives the key. Paperdesk exports step names,
+hashed identifiers, timing, usage and failure categories. Automatic SDK
+tracing stays disabled. Set `LANGSMITH_TRACING=false` and redeploy to
+stop export while retaining local traces.
+
 ## Gemini for guests and Google accounts
 
 Deploy the updated image first. In Render's web service under Environment,
@@ -125,7 +144,7 @@ the demo offline, suspend the web service in Render. Neon retains its data.
 
 The demo opens as a guest. Signing in selects a separate Google workspace
 with its own balance, chat history, approvals, notes and preferences.
-Sign out to return to this browser's guest workspace. No data is merged.
+Choose **Profile → Sign out** in the top right to return to this browser's guest workspace. No data is merged.
 Sign in on another device and open Chat history to continue a saved chat.
 A Google session lasts seven days. Logout revokes just the current session.
 

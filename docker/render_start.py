@@ -31,6 +31,22 @@ def gemini_settings():
                 PAPERDESK_PUBLIC_GEMINI="1", GOOGLE_API_KEY=key, PAPERDESK_MODEL=model)
 
 
+def langsmith_settings():
+    # Explicit RunTree exports only. Leave SDK auto-tracing off in both processes.
+    key = os.getenv("LANGSMITH_API_KEY", "").strip()
+    if not key or os.getenv("LANGSMITH_TRACING", "true").strip().lower() not in ("true", "1"):
+        return {}
+    settings = {
+        "LANGSMITH_API_KEY": key,
+        "LANGSMITH_PROJECT": os.getenv("LANGSMITH_PROJECT", "").strip() or "paperdesk-render",
+        "PAPERDESK_LANGSMITH_TRACING": "true",
+    }
+    for name in ("LANGSMITH_ENDPOINT", "LANGSMITH_WORKSPACE_ID"):
+        if value := os.getenv(name, "").strip():
+            settings[name] = value
+    return settings
+
+
 def main():
     gemini = gemini_settings()
     url = os.environ.get("DATABASE_URL", "").strip()
@@ -68,6 +84,9 @@ def main():
                    PAPERDESK_NOTES_URL=NOTES + "/a2a/notes", PAPERDESK_SEMANTIC_MEMORY="1",
                    PAPERDESK_COMPACT="1")
         env.update(gemini)
+        tracing = langsmith_settings()
+        env.update(tracing)
+        print("LangSmith metadata export:", "configured" if tracing else "off", flush=True)
         # Only the web process needs OAuth credentials. Keep callback codes out of logs.
         for key in ("PAPERDESK_GOOGLE_CLIENT_ID", "PAPERDESK_GOOGLE_CLIENT_SECRET"):
             if os.getenv(key):

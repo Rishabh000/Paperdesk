@@ -264,17 +264,49 @@ header svg,
 .profile div { min-width: 0; }
 .profile i { flex: none; }
 .profile span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.identity { padding-bottom: 18px; }
-.identity button {
-  width: 100%;
-  border: 1px solid #45425e;
+.profile-menu { position: relative; }
+.profile-menu button {
+  width: auto;
+  height: 38px;
+  margin: 0;
+  padding: 0 10px;
   border-radius: 10px;
-  padding: 10px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  background: #242339;
+  gap: 8px;
 }
-.identity button:hover { background: #343151; }
+.profile-menu > button { border: 1px solid var(--line); padding-left: 6px; }
+.profile-menu > button[aria-expanded="true"] { background: #302c4c; border-color: #7265b3; }
+.profile-menu button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.profile-menu svg { width: 16px; }
+.profile-menu i {
+  background: #dcd8ff;
+  color: #29214e;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+#profile-actions {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 10;
+  width: min(265px, 90vw);
+  padding: 16px;
+  border: 1px solid #38394d;
+  border-radius: 14px;
+  background: #1b1c2a;
+  box-shadow: 0 14px 40px #0007;
+  font-size: 14px;
+}
+#profile-actions small { color: var(--muted); }
+#profile-actions div { margin: 5px 0 15px; overflow-wrap: anywhere; }
+#profile-actions button { width: 100%; background: #402732; color: #ffbaba; }
+#profile-actions button:hover { background: #562e3c; }
+#profile-actions svg { color: inherit; }
+@media (max-width: 530px) {
+  .profile-menu > button span { display: none; }
+}
 .google-login {
   background: #f2f4ff;
   color: #191a28;
@@ -289,14 +321,14 @@ header svg,
 .google-login:hover { background: #dcd8ff; }
 .google-login svg { width: 16px; }
 @media (max-width: 690px), (min-width: 851px) and (max-width: 960px) {
-  .guest-header strong { display: none; }
+  .account-header strong { display: none; }
 }
 @media (max-width: 530px) {
   .google-login { padding: 0 10px; gap: 5px; }
   .google-login .provider { display: none; }
 }
 @media (max-width: 370px) {
-  .guest-header { padding: 0 9px; gap: 5px; }
+  .account-header { padding: 0 9px; gap: 5px; }
   .google-login svg { display: none; }
 }
 .loading { padding: 20vh 1rem; text-align: center; color: var(--muted); }

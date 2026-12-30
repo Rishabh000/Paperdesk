@@ -56,9 +56,37 @@ async def test_failed_frozen_tool_has_local_trace_link(tmp_path):
     assert "quote:NVLX" not in json.dumps(details)
 
 
-async def test_remote_payload_omits_messages_and_failure_details(monkeypatch):
-    posted = []
+def test_render_export_requires_key_and_respects_opt_out(monkeypatch):
+    from docker.render_start import langsmith_settings
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    assert langsmith_settings() == {}
+    monkeypatch.setenv("LANGSMITH_API_KEY", "test-secret")
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    assert langsmith_settings() == {}
+    monkeypatch.delenv("LANGSMITH_TRACING")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "")
+    settings = langsmith_settings()
+    assert settings["LANGSMITH_PROJECT"] == "paperdesk-render"
+    assert settings["PAPERDESK_LANGSMITH_TRACING"] == "true"
+    assert "LANGSMITH_TRACING" not in settings
+
+
+@pytest.mark.parametrize("render", [True, False])
+async def test_remote_payload_omits_messages_and_failure_details(monkeypatch, render):
+    posted = []
+    if render:
+        from docker.render_start import langsmith_settings
+        monkeypatch.setenv("LANGSMITH_API_KEY", "test-secret")
+        monkeypatch.setenv("LANGSMITH_PROJECT", "render-test")
+        monkeypatch.delenv("LANGSMITH_TRACING", raising=False)
+        for key, value in langsmith_settings().items():
+            monkeypatch.setenv(key, value)
+        monkeypatch.setenv("LANGSMITH_TRACING", "false")
+        monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    else:
+        monkeypatch.delenv("PAPERDESK_LANGSMITH_TRACING")
+        monkeypatch.setenv("LANGSMITH_TRACING", "true")
     monkeypatch.setattr(monitor.RunTree, "post", lambda self, **kw: posted.append(self))
     graph = build_graph(ScriptedChatModel(script=[ValueError("private-failure")]), [], InMemorySaver())
     async with client_for(graph) as client:
@@ -66,6 +94,8 @@ async def test_remote_payload_omits_messages_and_failure_details(monkeypatch):
         saved = (await client.get("/api/traces/" + response.headers["x-run-id"])).json()
         assert saved["status"] == "failed" and "private-" not in json.dumps(saved)
     root, = posted
+    if render:
+        assert root.session_name == "render-test"
     assert root.error == "execution_error"
     assert any(child.error == "execution_error" and child.name == "Invoke LLM" for child in root.child_runs)
     for item in [root, *root.child_runs]:
