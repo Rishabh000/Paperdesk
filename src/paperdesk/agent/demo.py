@@ -21,11 +21,11 @@ def render(message):
     if "error" in data:
         return data["error"]
     if "results" in data:
+        excerpts = "\n\n".join(f"{f['text']} [{f['id']}]" for f in data["results"])
         if data.get("filing") and data["results"]:
             filing = data["filing"]
-            excerpts = "\n\n".join(f"{f['text']} [{f['id']}]" for f in data["results"])
             return f"SEC EDGAR · {filing['ticker']} {filing['form']} · filed {filing['filed']}\n\n{excerpts}"
-        return "\n\n".join(f"{f['text']} [{f['id']}]" for f in data["results"]) or "No matching filing."
+        return excerpts or "No matching filing."
     if data.get("status") == "rejected_by_user":
         return "You declined the simulated trade. No order placed."
     if data.get("status") == "rejected":
@@ -58,7 +58,8 @@ def reply(message, context=None):
             return AIMessage(question)
     if context.get("semantic") and classify(text):
         return AIMessage("Saved to your memory. You can edit or delete it in the Memory panel.")
-    if context.get("matches") and context.get("last_intent") not in {"trade", "recall"} and not symbols(text):
+    tickers = symbols(text)
+    if context.get("matches") and context.get("last_intent") not in {"trade", "recall"} and not tickers:
         return AIMessage("Related memories from earlier chats:\n" + "\n".join(
             "- " + item["text"] for item in context["matches"]))
     ticker = context.get("active_ticker")
@@ -72,7 +73,7 @@ def reply(message, context=None):
     if intent == "recall":
         history = context.get("previous_tickers", [])
         return AIMessage(f"You first asked about {history[0]}." if history else "No earlier ticker found.")
-    if len(symbols(text)) > 1:
+    if len(tickers) > 1:
         return AIMessage("Which ticker should I research first?")
     if intent == "filing":
         name = "search_filings"
@@ -84,7 +85,7 @@ def reply(message, context=None):
         args = {"query": query}
         if ticker:
             args["ticker"] = ticker
-    elif ticker and (intent == "quote" or symbols(text)):
+    elif ticker and (intent == "quote" or tickers):
         name = "get_quote"
         args = {"ticker": ticker}
     else:

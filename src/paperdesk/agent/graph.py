@@ -56,9 +56,9 @@ TOOLS = "tools"
 TRADE_TOOL = "place_paper_trade"
 # An argument of TRADE_TOOL that the graph fills in and the model never sees.
 ORDER_ID_ARG = "order_id"
+INTERNAL_TRADE_ARGS = (ORDER_ID_ARG, "account_id", "policy")
 
 APPROVE = "approve"
-REJECT = "reject"
 # The status in the tool result that stands in for a trade the user rejected.
 REJECTED_BY_USER = "rejected_by_user"
 
@@ -134,7 +134,7 @@ def route_after_model(state: AgentState) -> Literal["approval", "tools", "__end_
     return TOOLS
 
 
-def request_approval(state: AgentState, blocked: set[str] | None = None) -> dict[str, list[AnyMessage]]:
+def request_approval(state: AgentState) -> dict[str, list[AnyMessage]]:
     """Stop the run and ask the user to approve or reject each trade.
 
     interrupt() saves the state and ends the run. Nothing is waiting in
@@ -147,7 +147,11 @@ def request_approval(state: AgentState, blocked: set[str] | None = None) -> dict
     """
     trades = [call for call in pending_tool_calls(state["messages"]) if call["name"] == TRADE_TOOL]
     denied = state.get("denied", {})
-    eligible = [c for c in trades if c["id"] not in denied and str(c["args"].get("ticker", "")).strip().upper() not in (blocked or set())]
+    blocked = set(state.get("blocked", []))
+    eligible = [
+        call for call in trades
+        if call["id"] not in denied and str(call["args"].get("ticker", "")).strip().upper() not in blocked
+    ]
     decisions = {}
     if eligible:
         decisions = interrupt(
@@ -171,8 +175,8 @@ def request_approval(state: AgentState, blocked: set[str] | None = None) -> dict
             name=call["name"],
             tool_call_id=call["id"],
         )
-        for call in trades
-        if call in eligible and decisions.get(call["id"]) != APPROVE
+        for call in eligible
+        if decisions.get(call["id"]) != APPROVE
     ]
     for call in trades:
         if call["id"] in denied:
@@ -224,11 +228,10 @@ def model_facing_schema(tool: BaseTool) -> dict[str, Any]:
     schema = convert_to_openai_tool(tool)
     if tool.name == TRADE_TOOL:
         parameters = schema["function"]["parameters"]
-        parameters.get("properties", {}).pop(ORDER_ID_ARG, None)
-        parameters.get("properties", {}).pop("account_id", None)
-        parameters.get("properties", {}).pop("policy", None)
-        if ORDER_ID_ARG in parameters.get("required", []):
-            parameters["required"].remove(ORDER_ID_ARG)
+        for key in INTERNAL_TRADE_ARGS:
+            parameters.get("properties", {}).pop(key, None)
+            if key in parameters.get("required", []):
+                parameters["required"].remove(key)
     return schema
 
 
@@ -323,8 +326,8 @@ def build_graph(
         orders = current.get("requested_orders", [])
         context = {k: current.get(k) for k in ("active_ticker", "previous_tickers", "last_intent", "requested_orders")}
         with monitor.step("Retrieve memory"):
-            extra, recent = await memory.context(store, profile, thread, messages, context)
-        update["conversation_summary"] = memory.summary(messages[:len(messages) - len(recent)])
+            extra, recent, older = await memory.context(store, profile, thread, messages, context)
+        update["conversation_summary"] = older
         prompt = [SystemMessage(SYSTEM_PROMPT + extra), *recent]
         public = budget is not None and budget.profile_rpd is not None and not monitor.CASE.get()
         fallback = public and isinstance(messages[-1], ToolMessage) and state.get("fallback", False)
@@ -417,14 +420,13 @@ def build_graph(
             )
             if not valid or len(trades) > len(orders) or not all(ids) or len(set(ids)) != len(ids):
                 response = AIMessage("Please confirm the ticker, buy or sell, and whole share count in one request.")
-                update["requested_orders"] = []
             else:
                 update["requested_orders"] = orders[len(trades):]
         if not response.tool_calls:
             update["requested_orders"] = []
-        if profile and not response.tool_calls:
-            with monitor.step("Save memory"):
-                await memory.save_session(store, profile, thread, [*messages, response])
+            if profile:
+                with monitor.step("Save memory"):
+                    await memory.save_session(store, profile, thread, [*messages, response])
         rules = await memory.policy(store, profile) if profile and response.tool_calls else {}
         blocked = rules.get("blocked_tickers", [])
         denied = {}
@@ -442,7 +444,7 @@ def build_graph(
         # Use the original list when replaying this node on resume. New restrictions
         # are enforced separately at execution time.
         with monitor.step("Approval interrupt"):
-            return request_approval(state, set(state.get("blocked", [])))
+            return request_approval(state)
 
     async def run_tools(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Run every unanswered tool call at once and return one result per call.
@@ -461,7 +463,7 @@ def build_graph(
                 return failed(f"Error: there is no tool named '{call['name']}'. Tools: {sorted(tools_by_name)}.")
             args = dict(call["args"])
             if call["name"] == TRADE_TOOL:
-                for key in ("account_id", "policy", ORDER_ID_ARG):
+                for key in INTERNAL_TRADE_ARGS:
                     args.pop(key, None)
             if call["name"] == TRADE_TOOL and state.get("profile"):
                 if "account_id" in tool.args:
